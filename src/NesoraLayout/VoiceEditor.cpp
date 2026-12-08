@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 #include "VoiceEditor.h"
+#include "AbstractEditor.h"
 #include "CurveEditor.h"
 #include <algorithm>
 #include <cmath>
 #include <wx/notebook.h>
 #include <wx/scrolwin.h>
 
-VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> changed)
+VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> changed,
+                         std::function<void(const Json&)> preview)
     : wxPanel(parent), data_(data), changed_(std::move(changed))
 {
     auto* pages = new wxNotebook(this, wxID_ANY);
@@ -70,9 +72,27 @@ VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> cha
     basic->SetSizer(margin);
     formants_ = new CurveEditor(pages, data_, true, changed_);
     consonants_ = new CurveEditor(pages, data_, false, changed_);
+    abstract_ = new AbstractEditor(pages, data_, [this] {
+        ReloadBasicFields(true);
+        changed_();
+    }, std::move(preview));
+    pages->AddPage(abstract_, wxS("抽象編集"));
     pages->AddPage(basic, wxS("基本情報"));
     pages->AddPage(formants_, wxS("フォルマント"));
     pages->AddPage(consonants_, wxS("子音"));
+    pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING, [this](wxBookCtrlEvent& event) {
+        CommitCells();
+        event.Skip();
+    });
+    pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this, pages](wxBookCtrlEvent& event) {
+        // The native Windows changing event can still report the old selection.
+        if (pages->GetCurrentPage() == abstract_) abstract_->BeginEditing();
+        if (event.GetOldSelection() != wxNOT_FOUND && pages->GetPage(event.GetOldSelection()) == abstract_) {
+            formants_->RefreshValues();
+            consonants_->RefreshValues();
+        }
+        event.Skip();
+    });
     auto* layout = new wxBoxSizer(wxVERTICAL);
     layout->Add(pages, 1, wxEXPAND);
     SetSizer(layout);
@@ -84,11 +104,13 @@ bool VoiceEditor::Number(const Field& f, double& v) const
            (f.key == "f0" ? v > 0 : v >= 0);
 }
 
-void VoiceEditor::Reload()
+void VoiceEditor::ReloadBasicFields(bool keepInvalidText)
 {
     const auto match = data_.find("matchVoiceF0");
     matchPitch_->SetValue(match != data_.end() && match->is_boolean() && match->get<bool>());
     for (const auto& f : fields_) {
+        double v;
+        if (keepInvalidText && f.numeric && !Number(f, v)) continue;
         const auto it = data_.find(f.key);
         wxString value;
         if (it != data_.end() && !it->is_null())
@@ -98,12 +120,17 @@ void VoiceEditor::Reload()
         f.input->ChangeValue(value);
         f.input->SetBackgroundColour(wxNullColour);
         f.input->Refresh();
-        double v;
         if (f.key == "f0")
             pitch_->SetValue(Number(f, v) ? static_cast<int>(std::clamp(v, 40., 1200.)) : 260);
     }
+}
+
+void VoiceEditor::Reload()
+{
+    ReloadBasicFields();
     formants_->Reload();
     consonants_->Reload();
+    abstract_->BeginEditing();
 }
 
 void VoiceEditor::CommitCells()

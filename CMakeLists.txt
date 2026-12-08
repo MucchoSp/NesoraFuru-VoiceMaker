@@ -19,6 +19,7 @@ add_executable(NesoraFuruVoiceMaker WIN32
     src/NesoraFuru.cpp
     src/VoiceDocument.cpp
     src/VoicePreview.cpp
+    src/NesoraLayout/AbstractEditor.cpp
     src/NesoraLayout/CurveEditor.cpp
     src/NesoraLayout/VoiceEditor.cpp
     src/NesoraLayout/NesoraMainFrame.cpp)

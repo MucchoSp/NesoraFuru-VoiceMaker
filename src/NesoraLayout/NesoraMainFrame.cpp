@@ -50,7 +50,8 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
                            wxTE_MULTILINE | wxTE_READONLY | wxHSCROLL | wxTE_RICH2);
     json_->SetFont(wxFontInfo(GetFont().GetPointSize()).Family(wxFONTFAMILY_TELETYPE));
     tabs_->AddPage(overview_, wxS("概要"));
-    editor_ = new VoiceEditor(tabs_, data_, [this] { MarkEdited(); });
+    editor_ = new VoiceEditor(tabs_, data_, [this] { MarkEdited(); },
+                              [this](const auto& voice) { Preview(voice); });
     editor_->Disable();
     tabs_->AddPage(editor_, wxS("声を作る"));
     tabs_->AddPage(json_, wxS("voice.json"));
@@ -67,7 +68,7 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     row->Add(previewButton_, 0, wxALIGN_CENTER_VERTICAL);
     preview->Add(row, 1, wxEXPAND | wxALL, FromDIP(6));
     layout->Add(preview, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
-    previewButton_->Bind(wxEVT_BUTTON, &NesoraFuruMainFrame::OnPreview, this);
+    previewButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Preview(data_); });
     previewText_->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { UpdatePreviewButton(); });
     aquesInput_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
         auto previous = previewText_->GetValue();
@@ -87,8 +88,7 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
         if (e.GetEventObject() == tabs_ && !directory_.empty() && tabs_->GetCurrentPage() != editor_) {
             editor_->CommitCells();
-            if (dirty_)
-                DisplayVoice(DescribeVoice(data_, std::filesystem::u8path(directory_.utf8_string())));
+            DisplayVoice(DescribeVoice(data_, std::filesystem::u8path(directory_.utf8_string())));
         }
         e.Skip();
     });
@@ -164,11 +164,12 @@ void NesoraFuruMainFrame::MarkEdited()
     if (data_.contains("name") && data_["name"].is_string())
         name = wxString::FromUTF8(data_["name"].get_ref<const std::string&>());
     if (name.empty()) name = wxFileName(directory_).GetFullName();
-    if (dirty_ && name == heading_->GetLabelText()) return;
-    dirty_ = true;
+    const bool dirty = data_.dump(2) != savedJson_;
+    if (dirty_ == dirty && name == heading_->GetLabelText()) return;
+    dirty_ = dirty;
     heading_->SetLabelText(name);
     heading_->GetParent()->Layout();
-    SetTitle(name + wxS(" * — ") + appTitle);
+    SetTitle(name + (dirty_ ? wxS(" * — ") : wxS(" — ")) + appTitle);
 }
 
 bool NesoraFuruMainFrame::SaveVoice(bool saveAs)
@@ -237,11 +238,15 @@ void NesoraFuruMainFrame::UpdatePreviewButton()
     previewButton_->Enable(!directory_.empty() && !previewText_->GetValue().Trim().Trim(false).empty());
 }
 
-void NesoraFuruMainFrame::OnPreview(wxCommandEvent&)
+void NesoraFuruMainFrame::Preview(const nlohmann::ordered_json& voice)
 {
     auto text = previewText_->GetValue().Trim().Trim(false);
-    if (directory_.empty() || text.empty() || !editor_->FinishEditing())
+    if (directory_.empty()) return;
+    if (text.empty()) {
+        previewText_->SetFocus();
         return;
+    }
+    if (!editor_->FinishEditing()) return;
     StopPreview();
     wxString error;
     wxFile script;
@@ -250,7 +255,7 @@ void NesoraFuruMainFrame::OnPreview(wxCommandEvent&)
     const wxString snapshot = wxFileName::CreateTempFileName("nesora-voice-", &draft);
     previewWave_ = wxFileName::CreateTempFileName("nesora-wave-");
     if (input.empty() || previewWave_.empty() || snapshot.empty() ||
-        !draft.Write(wxString::FromUTF8(data_.dump()), wxConvUTF8) || !draft.Close() ||
+        !draft.Write(wxString::FromUTF8(voice.dump()), wxConvUTF8) || !draft.Close() ||
         !script.Write(text, wxConvUTF8) || !script.Close()) {
         error = wxS("試聴用の一時ファイルを用意できません。");
     } else {

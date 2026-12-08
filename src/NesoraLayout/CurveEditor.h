@@ -14,6 +14,7 @@ public:
     CurveEditor(wxWindow* parent, Json& data, bool spectrum, std::function<void()> changed);
     void Reload();
     void FinishEditing();
+    void RefreshValues();
 
 private:
     Json* Points();

@@ -16,7 +16,7 @@ public:
 
 private:
     void OnOpen(wxCommandEvent& event);
-    void OnPreview(wxCommandEvent& event);
+    void Preview(const nlohmann::ordered_json& voice);
     void StopPreview();
     void UpdatePreviewButton();
     void DisplayVoice(const VoiceDocument& voice);

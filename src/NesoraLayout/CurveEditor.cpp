@@ -208,6 +208,13 @@ void CurveEditor::Reload()
     ShowTrack();
 }
 
+void CurveEditor::RefreshValues()
+{
+    for (int row = 0; row < grid_->GetNumberRows(); ++row) ShowRow(row);
+    FitAxes();
+    canvas_->Refresh();
+}
+
 void CurveEditor::ShowTrack()
 {
     FinishEditing();
