@@ -21,7 +21,7 @@ private:
     void UpdatePreviewButton();
     void DisplayVoice(const VoiceDocument& voice);
     void MarkEdited();
-    bool SaveVoice();
+    bool SaveVoice(bool saveAs = false);
     bool ConfirmChanges();
 
     wxString directory_;
@@ -29,12 +29,13 @@ private:
     std::string savedJson_;
     bool dirty_ = false;
     VoiceEditor* editor_;
-    wxButton* save_;
     wxStaticText* heading_;
     wxNotebook* tabs_;
     wxTextCtrl* overview_;
     wxTextCtrl* json_;
     wxTextCtrl* previewText_;
+    wxCheckBox* aquesInput_;
+    wxString alternatePreviewText_ = wxS("アメ'ガ/フル。");
     wxButton* previewButton_;
     wxString previewWave_;
 };

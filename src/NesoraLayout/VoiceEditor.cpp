@@ -15,15 +15,16 @@ VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> cha
     auto* form = new wxFlexGridSizer(2, FromDIP(8), FromDIP(12));
     form->AddGrowableCol(1);
     const std::pair<const char*, wxString> labels[] = {
-        {"name", wxS("声の名前")}, {"f0", wxS("基本周波数 (Hz)")}, {"fricative", wxS("摩擦音の強さ")},
+        {"name", wxS("声の名前")}, {"f0", wxS("基本周波数 (Hz)")},
+        {"intonationScale", wxS("抑揚の倍率")}, {"fricative", wxS("摩擦音の強さ")},
         {"version", wxS("バージョン")}, {"parent", wxS("作者")}, {"description", wxS("説明")},
-        {"copyright", wxS("著作権")}, {"license", wxS("ライセンス")}, {"ID", wxS("声の ID")}
+        {"copyright", wxS("著作権")}, {"ID", wxS("声の ID")}
     };
     for (const auto& [key, label] : labels) {
         std::string k(key);
         form->Add(new wxStaticText(basic, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
         auto* input = new wxTextCtrl(basic, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
-                                     k == "description" || k == "license" ? wxTE_MULTILINE : 0);
+                                     k == "description" ? wxTE_MULTILINE : 0);
         input->SetName(label);
         if (k == "f0") {
             auto* line = new wxBoxSizer(wxHORIZONTAL);
@@ -32,13 +33,20 @@ VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> cha
             pitch_->SetName(label);
             line->Add(pitch_, 1, wxEXPAND | wxLEFT, FromDIP(8));
             form->Add(line, 1, wxEXPAND);
+            form->AddSpacer(1);
+            matchPitch_ = new wxCheckBox(basic, wxID_ANY, wxS("有声音の平均音程を基本周波数に合わせる"));
+            form->Add(matchPitch_);
+            matchPitch_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
+                data_["matchVoiceF0"] = matchPitch_->GetValue();
+                changed_();
+            });
             pitch_->Bind(wxEVT_SLIDER, [this, input](wxCommandEvent&) {
                 input->SetValue(wxString::Format("%d", pitch_->GetValue()));
             });
         } else {
             form->Add(input, 1, wxEXPAND);
         }
-        Field field{k, input, k == "f0" || k == "fricative"};
+        Field field{k, input, k == "f0" || k == "fricative" || k == "intonationScale"};
         fields_.push_back(field);
         input->Bind(wxEVT_TEXT, [this, field](wxCommandEvent&) {
             if (field.numeric) {
@@ -52,7 +60,7 @@ VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> cha
                         pitch_->SetValue(static_cast<int>(std::clamp(v, 40., 1200.)));
                 }
             } else {
-                data_[Key(field)] = field.input->GetValue().utf8_string();
+                data_[field.key] = field.input->GetValue().utf8_string();
             }
             changed_();
         });
@@ -70,13 +78,6 @@ VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> cha
     SetSizer(layout);
 }
 
-std::string VoiceEditor::Key(const Field& f) const
-{
-    if (f.key == "license" && !data_.contains("license") && data_.contains("LICENSE"))
-        return "LICENSE";
-    return f.key;
-}
-
 bool VoiceEditor::Number(const Field& f, double& v) const
 {
     return f.input->GetValue().ToDouble(&v) && std::isfinite(v) &&
@@ -85,11 +86,15 @@ bool VoiceEditor::Number(const Field& f, double& v) const
 
 void VoiceEditor::Reload()
 {
+    const auto match = data_.find("matchVoiceF0");
+    matchPitch_->SetValue(match != data_.end() && match->is_boolean() && match->get<bool>());
     for (const auto& f : fields_) {
-        const auto it = data_.find(Key(f));
+        const auto it = data_.find(f.key);
         wxString value;
         if (it != data_.end() && !it->is_null())
             value = wxString::FromUTF8(it->is_string() ? it->get<std::string>() : it->dump());
+        else if (it == data_.end() && f.key == "intonationScale")
+            value = "1.0";
         f.input->ChangeValue(value);
         f.input->SetBackgroundColour(wxNullColour);
         f.input->Refresh();
@@ -114,7 +119,7 @@ bool VoiceEditor::FinishEditing()
         double v;
         if (f.numeric && (data_.contains(f.key) || !f.input->IsEmpty()) && !Number(f, v)) {
             wxMessageBox(f.key == "f0" ? wxS("基本周波数に 0 より大きい数値を入力してください。")
-                                      : wxS("摩擦音の強さに 0 以上の数値を入力してください。"),
+                                      : f.input->GetName() + wxS("に 0 以上の数値を入力してください。"),
                          wxS("基本情報"), wxOK | wxICON_INFORMATION, this);
             return false;
         }

@@ -24,8 +24,14 @@ private:
     void ShowRow(int row);
     void Select(int row);
     void FitAxes();
-    std::vector<double> Spectrum(int steps);
+    struct Curves {
+        std::vector<std::vector<double>> bands;
+        std::vector<double> sum;
+    };
+    Curves Spectrum(int steps);
+    double FrequencyAt(double fraction) const;
     wxRect Plot() const;
+    wxRect TimePlot(bool negative) const;
     wxPoint Pixel(double x, double y) const;
     void Paint(wxPaintEvent&);
     void StartDrag(wxMouseEvent&);
@@ -35,7 +41,9 @@ private:
     Json& data_;
     bool spectrum_;
     std::function<void()> changed_;
-    wxChoice* phoneme_;
+    wxChoice* phoneme_ = nullptr;
+    wxBoxSizer* vowels_ = nullptr;
+    wxChoice* scale_ = nullptr;
     wxChoice* track_ = nullptr;
     wxChoice* component_ = nullptr;
     wxButton* add_ = nullptr;

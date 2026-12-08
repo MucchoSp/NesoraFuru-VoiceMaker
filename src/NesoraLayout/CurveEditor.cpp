@@ -24,11 +24,28 @@ CurveEditor::CurveEditor(wxWindow* parent, Json& data, bool spectrum, std::funct
         auto* control = new wxChoice(this, wxID_ANY);
         control->SetName(label);
         bar->Add(control, 0, wxRIGHT, FromDIP(10));
-        control->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { ShowTrack(); });
+        control->Bind(wxEVT_CHOICE, [this, control](wxCommandEvent&) {
+            if (control == scale_) {
+                FinishEditing();
+                FitAxes();
+                canvas_->Refresh();
+            } else {
+                ShowTrack();
+            }
+        });
         return control;
     };
-    phoneme_ = choice(spectrum ? wxS("母音・鼻音") : wxS("子音"));
-    if (!spectrum) {
+
+    if (spectrum) {
+        bar->Add(new wxStaticText(this, wxID_ANY, wxS("母音・鼻音")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+        vowels_ = new wxBoxSizer(wxHORIZONTAL);
+        bar->Add(vowels_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(12));
+        scale_ = choice(wxS("周波数軸"));
+        scale_->Append(wxS("対数"));
+        scale_->Append(wxS("リニア"));
+        scale_->SetSelection(0);
+    } else {
+        phoneme_ = choice(wxS("子音"));
         track_ = choice(wxS("種類"));
         for (auto label : {wxS("母音ベクトル"), wxS("音量"), wxS("摩擦音"), wxS("周波数")})
             track_->Append(label);
@@ -77,8 +94,8 @@ CurveEditor::CurveEditor(wxWindow* parent, Json& data, bool spectrum, std::funct
     canvas_->Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) { dragging_ = false; });
     canvas_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { canvas_->Refresh(); e.Skip(); });
     layout->Add(canvas_, 3, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(6));
-    const wxString hint = spectrum ? wxS("ドラッグで周波数と強さを、ホイールで選択した点の幅を調整できます。")
-        : wxS("時間はミリ秒です。正の時刻と 0 は子音の開始基準、負の時刻は終了基準です。");
+    const wxString hint = spectrum ? wxS("太線は合計、細線は各フォルマントです。ドラッグで周波数と強さ、ホイールで幅を調整できます。")
+        : wxS("左は開始からの時刻（0 以上）、右は終了までの時刻（負）です。");
     layout->Add(new wxStaticText(this, wxID_ANY, hint), 0, wxALL, FromDIP(6));
     grid_ = new wxGrid(this, wxID_ANY);
     grid_->CreateGrid(0, 0);
@@ -159,18 +176,42 @@ void CurveEditor::FinishEditing()
 
 void CurveEditor::Reload()
 {
-    phoneme_->Clear();
+    if (spectrum_) vowels_->Clear(true);
+    else phoneme_->Clear();
+    activePhoneme_.clear();
     auto section = data_.find(spectrum_ ? "formants" : "consonants");
-    if (section != data_.end() && section->is_object())
-        for (const auto& item : section->items()) phoneme_->Append(wxString::FromUTF8(item.key()));
-    if (phoneme_->GetCount()) phoneme_->SetSelection(0);
+    if (section != data_.end() && section->is_object()) {
+        for (const auto& item : section->items()) {
+            const auto key = item.key();
+            const auto label = wxString::FromUTF8(key);
+            if (!spectrum_) {
+                phoneme_->Append(label);
+                continue;
+            }
+            const bool first = vowels_->IsEmpty();
+            auto* button = new wxRadioButton(this, wxID_ANY, label, wxDefaultPosition,
+                                             wxDefaultSize, first ? wxRB_GROUP : 0);
+            vowels_->Add(button, 0, wxRIGHT, FromDIP(6));
+            if (first) {
+                button->SetValue(true);
+                activePhoneme_ = key;
+            }
+            button->Bind(wxEVT_RADIOBUTTON, [this, key](wxCommandEvent&) {
+                FinishEditing();
+                activePhoneme_ = key;
+                ShowTrack();
+            });
+        }
+    }
+    if (phoneme_ && phoneme_->GetCount()) phoneme_->SetSelection(0);
+    Layout();
     ShowTrack();
 }
 
 void CurveEditor::ShowTrack()
 {
     FinishEditing();
-    activePhoneme_ = phoneme_->GetStringSelection().utf8_string();
+    if (phoneme_) activePhoneme_ = phoneme_->GetStringSelection().utf8_string();
     if (track_) activeTrack_ = track_->GetSelection();
     if (canvas_->HasCapture()) canvas_->ReleaseMouse();
     dragging_ = false;
@@ -239,7 +280,7 @@ void CurveEditor::ChangePointCount(bool add)
 
 void CurveEditor::FitAxes()
 {
-    left_ = spectrum_ ? 80 : -20;
+    left_ = spectrum_ ? (scale_->GetSelection() == 0 ? 80 : 0) : -20;
     right_ = spectrum_ ? 24000 : 20;
     bottom_ = 0;
     top_ = spectrum_ ? 1.4 : 1.1;
@@ -257,43 +298,68 @@ void CurveEditor::FitAxes()
         }
     }
     if (spectrum_) {
-        for (double height : Spectrum(256))
+        for (double height : Spectrum(256).sum)
             top_ = std::max(top_, height * 1.1);
+    } else {
+        right_ = std::max(right_, -left_);
+        left_ = -right_;
     }
 }
 
-std::vector<double> CurveEditor::Spectrum(int steps)
+double CurveEditor::FrequencyAt(double fraction) const
+{
+    if (scale_->GetSelection() == 0)
+        return left_ * std::pow(right_ / left_, fraction);
+    return left_ + (right_ - left_) * fraction;
+}
+
+CurveEditor::Curves CurveEditor::Spectrum(int steps)
 {
     // Match the sum of Gaussian bands used by the voiced source.
-    struct Band { double f, h, w; };
-    std::vector<Band> bank;
-    for (int i = 0; i < grid_->GetNumberRows(); ++i) {
-        Band b{Value(i, 0), Value(i, 1), Value(i, 2)};
-        if (std::isfinite(b.f) && std::isfinite(b.h) && b.w > 0) bank.push_back(b);
-    }
-    std::vector<double> heights(steps + 1);
-    for (int i = 0; i <= steps; ++i) {
-        const double frequency = left_ * std::pow(right_ / left_, double(i) / steps);
-        for (const auto& b : bank) {
-            const double d = (frequency - b.f) / b.w;
-            heights[i] += b.h * std::exp(-d * d);
+    Curves curves;
+    curves.sum.resize(steps + 1);
+    std::vector<double> frequencies(steps + 1);
+    for (int i = 0; i <= steps; ++i) frequencies[i] = FrequencyAt(double(i) / steps);
+    curves.bands.resize(grid_->GetNumberRows());
+    for (int row = 0; row < grid_->GetNumberRows(); ++row) {
+        const double f = Value(row, 0), h = Value(row, 1), w = Value(row, 2);
+        if (!std::isfinite(f) || !std::isfinite(h) || !(w > 0)) continue;
+        auto& band = curves.bands[row];
+        band.resize(steps + 1);
+        for (int i = 0; i <= steps; ++i) {
+            const double d = (frequencies[i] - f) / w;
+            band[i] = h * std::exp(-d * d);
+            curves.sum[i] += band[i];
         }
     }
-    return heights;
+    return curves;
 }
 
 wxRect CurveEditor::Plot() const
 {
     auto sz = canvas_->GetClientSize();
-    const int left = FromDIP(50), bottom = FromDIP(26), margin = FromDIP(12);
+    const int left = FromDIP(50), bottom = FromDIP(26), margin = FromDIP(spectrum_ ? 12 : 28);
     return {left, margin, std::max(1, sz.x - left - FromDIP(34)), std::max(1, sz.y - bottom - margin)};
+}
+
+wxRect CurveEditor::TimePlot(bool negative) const
+{
+    auto r = Plot();
+    const int gap = std::min(FromDIP(36), r.width / 3);
+    const int width = std::max(1, (r.width - gap) / 2);
+    if (negative) r.x += r.width - width;
+    r.width = width;
+    return r;
 }
 
 wxPoint CurveEditor::Pixel(double x, double y) const
 {
-    const auto r = Plot();
-    const double unit = spectrum_ ? std::log(std::max(left_, x) / left_) / std::log(right_ / left_)
-                                  : (x - left_) / (right_ - left_);
+    const auto r = spectrum_ ? Plot() : TimePlot(x < 0);
+    double unit;
+    if (spectrum_ && scale_->GetSelection() == 0)
+        unit = std::log(std::max(left_, x) / left_) / std::log(right_ / left_);
+    else if (spectrum_) unit = (x - left_) / (right_ - left_);
+    else unit = x < 0 ? (x - left_) / -left_ : x / right_;
     const double bottom = spectrum_ ? 0. : bottom_;
     return {r.x + static_cast<int>(r.width * std::clamp(unit, 0., 1.)),
             r.y + r.height - static_cast<int>(r.height * std::clamp((y-bottom)/(top_-bottom), 0., 1.))};
@@ -314,28 +380,52 @@ void CurveEditor::Paint(wxPaintEvent&)
         dc.DrawLine(px, r.y, px, r.y + r.height);
         dc.DrawText(label, px - dc.GetTextExtent(label).x / 2, r.y + r.height + 2);
     };
-    if (spectrum_) {
+    if (spectrum_ && scale_->GetSelection() == 0) {
         for (double f : {100., 300., 1000., 3000., 10000., 24000.})
             if (f >= left_ && f <= right_) tick(f, f < 1000 ? Format(f) : Format(f/1000) + "k");
+    } else if (spectrum_) {
+        for (int i = 0; i <= 6; ++i) {
+            const double f = FrequencyAt(double(i) / 6);
+            tick(f, i == 0 ? wxString("0") : Format(f / 1000) + "k");
+        }
     } else {
-        for (double t : {left_, left_/2, 0., right_/2, right_}) tick(t, Format(t));
+        dc.DrawText(wxS("開始基準 (+)"), TimePlot(false).x, 2);
+        dc.DrawText(wxS("終了基準 (−)"), TimePlot(true).x, 2);
+        for (double t : {0., right_/2, right_, left_, left_/2})
+            tick(t, t > 0 ? "+" + Format(t) : Format(t));
     }
     dc.DrawText(spectrum_ ? "Hz" : "ms", r.x + r.width + FromDIP(10), r.y + r.height);
     for (int i = 0; i <= 4; ++i) {
         const double value = bottom + (top_ - bottom) * i / 4;
         const int y = Pixel(left_, value).y;
         dc.SetPen(wxPen(wxColour(215, 224, 228)));
-        dc.DrawLine(r.x, y, r.x + r.width, y);
+        if (spectrum_) dc.DrawLine(r.x, y, r.x + r.width, y);
+        else {
+            for (bool negative : {false, true}) {
+                const auto part = TimePlot(negative);
+                dc.DrawLine(part.x, y, part.x + part.width, y);
+            }
+        }
         dc.DrawText(wxString::Format("%.2g", value), 2, y - FromDIP(7));
     }
     dc.SetPen(wxPen(wxColour(34, 122, 136), FromDIP(2)));
     const int count = grid_->GetNumberRows();
     if (spectrum_ && count) {
-        const auto heights = Spectrum(r.width);
-        std::vector<wxPoint> line;
-        for (int i = 0; i <= r.width; ++i)
-            line.emplace_back(r.x + i, Pixel(left_, heights[i]).y);
-        dc.DrawLines(static_cast<int>(line.size()), line.data());
+        const auto curves = Spectrum(r.width);
+        std::vector<wxPoint> line(r.width + 1);
+        auto draw = [&](const std::vector<double>& heights, const wxPen& pen) {
+            if (heights.empty()) return;
+            for (int i = 0; i <= r.width; ++i) {
+                const double level = std::clamp(heights[i] / top_, 0., 1.);
+                line[i] = {r.x + i, r.y + r.height - static_cast<int>(r.height * level)};
+            }
+            dc.SetPen(pen);
+            dc.DrawLines(static_cast<int>(line.size()), line.data());
+        };
+        for (int i = 0; i < count; ++i)
+            draw(curves.bands[i], wxPen(i == selected_ ? wxColour(200, 116, 52) : wxColour(130, 155, 180),
+                                        FromDIP(1), wxPENSTYLE_SHORT_DASH));
+        draw(curves.sum, wxPen(wxColour(34, 122, 136), FromDIP(2)));
     }
     const int col = IsVector() ? component_->GetSelection() + 1 : 1;
     if (!spectrum_) {
@@ -388,12 +478,17 @@ void CurveEditor::StartDrag(wxMouseEvent& e)
 void CurveEditor::Drag(wxMouseEvent& e)
 {
     if (!dragging_ || !e.LeftIsDown() || selected_ < 0) return;
-    const auto r = Plot();
+    const bool negative = !spectrum_ && e.GetX() >= TimePlot(true).x;
+    const auto r = spectrum_ ? Plot() : TimePlot(negative);
+    if (!spectrum_ && !negative && e.GetX() > r.x + r.width) return;
     const double u = std::clamp(double(e.GetX()-r.x)/r.width, 0., 1.);
     const double v = std::clamp(1. - double(e.GetY()-r.y)/r.height, 0., 1.);
     const double bottom = spectrum_ ? 0. : bottom_;
-    SetValue(selected_, 0, spectrum_ ? std::round(left_*std::pow(right_/left_, u))
-                                     : std::round((left_ + u*(right_-left_))*100)/100.);
+    double x;
+    if (spectrum_) x = std::max(1., std::round(FrequencyAt(u)));
+    else if (negative) x = std::min(-0.01, std::round(left_*(1.-u)*100)/100.);
+    else x = std::round(right_*u*100)/100.;
+    SetValue(selected_, 0, x);
     SetValue(selected_, IsVector() ? component_->GetSelection()+1 : 1,
              std::round((bottom + v*(top_-bottom))*1000)/1000.);
     ShowRow(selected_);

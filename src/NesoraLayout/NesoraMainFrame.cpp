@@ -21,14 +21,17 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     : wxFrame(nullptr, wxID_ANY, appTitle)
 {
     auto* file = new wxMenu;
-    file->Append(wxID_OPEN, wxS("声のフォルダーを開く(&O)…\tCtrl+O"));
-    file->Append(wxID_SAVE, wxS("声を保存(&S)\tCtrl+S"));
-    file->Enable(wxID_SAVE, false);
+    file->Append(wxID_OPEN, wxS("声のフォルダーを開く…\tCtrl+O"));
+    file->Append(wxID_SAVE, wxS("声を保存\tCtrl+S"));
+    file->Append(wxID_SAVEAS, wxS("名前を付けて保存…\tCtrl+Shift+S"));
     file->AppendSeparator();
-    file->Append(wxID_EXIT, wxS("終了(&X)"));
-    auto* menu = new wxMenuBar;
-    menu->Append(file, wxS("ファイル(&F)"));
-    SetMenuBar(menu);
+    file->Append(wxID_EXIT, wxS("終了"));
+    auto* menus = new wxMenuBar;
+    menus->Append(file, wxS("ファイル(&F)"));
+    SetMenuBar(menus);
+    file->Enable(wxID_SAVE, false);
+    file->Enable(wxID_SAVEAS, false);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
 
     auto* panel = new wxPanel(this);
     auto* layout = new wxBoxSizer(wxVERTICAL);
@@ -37,10 +40,6 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
                                 wxDefaultSize, wxST_ELLIPSIZE_END);
     heading_->SetFont(heading_->GetFont().Larger().Bold());
     header->Add(heading_, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(12));
-    header->Add(new wxButton(panel, wxID_OPEN, wxS("声のフォルダーを開く…")));
-    save_ = new wxButton(panel, wxID_SAVE, wxS("声を保存"));
-    save_->Disable();
-    header->Add(save_, 0, wxLEFT, FromDIP(6));
     layout->Add(header, 0, wxEXPAND | wxALL, FromDIP(12));
 
     tabs_ = new wxNotebook(panel, wxID_ANY);
@@ -58,6 +57,8 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     layout->Add(tabs_, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
     auto* preview = new wxStaticBoxSizer(wxVERTICAL, panel, wxS("声の試聴"));
     auto* row = new wxBoxSizer(wxHORIZONTAL);
+    aquesInput_ = new wxCheckBox(preview->GetStaticBox(), wxID_ANY, wxS("AquesTalk 記法"));
+    preview->Add(aquesInput_, 0, wxLEFT | wxTOP, FromDIP(6));
     previewText_ = new wxTextCtrl(preview->GetStaticBox(), wxID_ANY, wxS("こんにちは。音諳です。"),
                                   wxDefaultPosition, FromDIP(wxSize(-1, 58)), wxTE_MULTILINE);
     previewText_->SetName(wxS("試聴する文章"));
@@ -68,6 +69,11 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     layout->Add(preview, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
     previewButton_->Bind(wxEVT_BUTTON, &NesoraFuruMainFrame::OnPreview, this);
     previewText_->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { UpdatePreviewButton(); });
+    aquesInput_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
+        auto previous = previewText_->GetValue();
+        previewText_->SetValue(alternatePreviewText_);
+        alternatePreviewText_ = previous;
+    });
     UpdatePreviewButton();
     panel->SetSizer(layout);
     CreateStatusBar();
@@ -75,10 +81,8 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     SetClientSize(FromDIP(wxSize(880, 680)));
     Centre();
 
-    Bind(wxEVT_BUTTON, &NesoraFuruMainFrame::OnOpen, this, wxID_OPEN);
     Bind(wxEVT_MENU, &NesoraFuruMainFrame::OnOpen, this, wxID_OPEN);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
-    Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { SaveVoice(); }, wxID_SAVE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { SaveVoice(true); }, wxID_SAVEAS);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { SaveVoice(); }, wxID_SAVE);
     tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
         if (e.GetEventObject() == tabs_ && !directory_.empty() && tabs_->GetCurrentPage() != editor_) {
@@ -116,13 +120,13 @@ void NesoraFuruMainFrame::OnOpen(wxCommandEvent&)
     data_ = nlohmann::ordered_json::parse(voice.json);
     savedJson_ = voice.json;
     dirty_ = false;
-    save_->Enable();
     GetMenuBar()->Enable(wxID_SAVE, true);
+    GetMenuBar()->Enable(wxID_SAVEAS, true);
     editor_->Reload();
     editor_->Enable();
     UpdatePreviewButton();
     DisplayVoice(voice);
-    tabs_->SetSelection(0);
+    tabs_->SetSelection(tabs_->FindPage(overview_));
     SetStatusText(directory_);
 }
 
@@ -167,18 +171,31 @@ void NesoraFuruMainFrame::MarkEdited()
     SetTitle(name + wxS(" * — ") + appTitle);
 }
 
-bool NesoraFuruMainFrame::SaveVoice()
+bool NesoraFuruMainFrame::SaveVoice(bool saveAs)
 {
-    if (!editor_->FinishEditing()) return false;
-    if (!dirty_) return true;
-    const auto dir = std::filesystem::u8path(directory_.utf8_string());
+    if (directory_.empty() || !editor_->FinishEditing()) return false;
+    wxString destination = directory_;
+    if (saveAs) {
+        wxDirDialog dialog(this, wxS("voice.json の保存先フォルダーを選択または作成"), directory_);
+        if (dialog.ShowModal() != wxID_OK) return false;
+        destination = dialog.GetPath();
+    }
+    const wxFileName target(destination, "voice.json");
+    const bool sameFile = target.SameAs(wxFileName(directory_, "voice.json"));
+    if (sameFile && !dirty_) return true;
+    if (!sameFile && target.FileExists() &&
+        wxMessageBox(target.GetFullPath() + wxS(" を上書きしますか？"), wxS("名前を付けて保存"),
+                     wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
+        return false;
+    const auto dir = std::filesystem::u8path(destination.utf8_string());
     try {
-        if (ReadVoiceDirectory(dir).json != savedJson_)
+        if (sameFile && ReadVoiceDirectory(dir).json != savedJson_)
             throw std::runtime_error("編集中に voice.json が外部で変更されました。フォルダーを開き直して内容を確認してください。");
         const auto voice = DescribeVoice(data_, dir);
-        wxTempFile file(wxFileName(directory_, "voice.json").GetFullPath());
+        wxTempFile file(target.GetFullPath());
         if (!file.IsOpened() || !file.Write(wxString::FromUTF8(voice.json) + "\n", wxConvUTF8) || !file.Commit())
             throw std::runtime_error("voice.json に書き込めません。フォルダーの書き込み権限を確認してください。");
+        directory_ = destination;
         savedJson_ = voice.json;
         dirty_ = false;
         DisplayVoice(voice);
@@ -238,7 +255,7 @@ void NesoraFuruMainFrame::OnPreview(wxCommandEvent&)
         error = wxS("試聴用の一時ファイルを用意できません。");
     } else {
         const wxString exe = wxStandardPaths::Get().GetExecutablePath();
-        const wchar_t* args[] = {exe.wc_str(), L"--synthesize-preview", directory_.wc_str(),
+        const wchar_t* args[] = {exe.wc_str(), aquesInput_->IsChecked() ? L"--synthesize-aques-preview" : L"--synthesize-preview", directory_.wc_str(),
                                  input.wc_str(), previewWave_.wc_str(), snapshot.wc_str(), nullptr};
         SetStatusText(wxS("音声を合成しています…"));
         GetStatusBar()->Update();

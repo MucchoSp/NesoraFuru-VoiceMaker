@@ -38,7 +38,7 @@ fs::path RegisteredRoot()
 }
 
 int SynthesizePreview(const wxString& voiceDir, const wxString& input, const wxString& wave,
-                      const wxString& snapshot)
+                      const wxString& snapshot, bool aques)
 {
     // Suppress GUI log dialogs in the worker. The parent displays the error.
     wxLogNull quiet;
@@ -74,9 +74,9 @@ int SynthesizePreview(const wxString& voiceDir, const wxString& input, const wxS
             !engine.Load(wxString::FromUTF8(library.u8string()), wxDL_VERBATIM | wxDL_NOW))
             throw std::runtime_error("音諳の合成ライブラリを開けません。声制作器と同じフォルダー、または音諳の nesora フォルダーを確認してください。");
         using Synthesize = const char* (*)(const char*, const char*, const char*, const char*, const char*);
-        auto synthesize = reinterpret_cast<Synthesize>(engine.GetSymbol("nesora_synthesize_wav"));
+        auto synthesize = reinterpret_cast<Synthesize>(engine.GetSymbol(aques ? "nesora_synthesize_aques_wav" : "nesora_synthesize_wav"));
         if (!synthesize)
-            throw std::runtime_error("この音諳ライブラリは WAV 合成に対応していません。");
+            throw std::runtime_error(aques ? "この音諳ライブラリは AquesTalk 記法に対応していません。声制作器に同梱の合成ライブラリを使用してください。" : "この音諳ライブラリは WAV 合成に対応していません。");
 
         // LoadVoice opens a narrow path. A relative name also works in Unicode voice folders.
         const auto parameters = snapshot.empty() ? voice / "voice.json" : fs::u8path(snapshot.utf8_string());

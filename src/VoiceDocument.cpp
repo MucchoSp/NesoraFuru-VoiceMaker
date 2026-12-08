@@ -46,9 +46,6 @@ VoiceDocument DescribeVoice(const Json& data, const std::filesystem::path& direc
     voice.name = TextField(data, "name");
     if (voice.name.empty())
         voice.name = directory.filename().u8string();
-    std::string license = TextField(data, "license");
-    if (license.empty())
-        license = TextField(data, "LICENSE");
     std::string pitch = TextField(data, "f0");
     if (!pitch.empty())
         pitch += " Hz";
@@ -58,9 +55,10 @@ VoiceDocument DescribeVoice(const Json& data, const std::filesystem::path& direc
         {"作者", TextField(data, "parent")},
         {"声の ID", TextField(data, "ID")},
         {"基本周波数", pitch},
+        {"平均音程を基本周波数に合わせる", data.contains("matchVoiceF0") && data["matchVoiceF0"] == true ? "オン" : "オフ"},
+        {"抑揚の倍率", data.contains("intonationScale") ? TextField(data, "intonationScale") : "1.0"},
         {"摩擦音の強さ", TextField(data, "fricative")},
-        {"著作権", TextField(data, "copyright")},
-        {"ライセンス", license}
+        {"著作権", TextField(data, "copyright")}
     };
     voice.json = data.dump(2);
     return voice;

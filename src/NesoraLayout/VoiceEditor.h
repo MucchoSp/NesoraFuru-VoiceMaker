@@ -20,9 +20,9 @@ private:
     std::function<void()> changed_;
     struct Field { std::string key; wxTextCtrl* input; bool numeric; };
     std::vector<Field> fields_;
-    std::string Key(const Field& field) const;
     bool Number(const Field& field, double& value) const;
     wxSlider* pitch_;
+    wxCheckBox* matchPitch_;
     CurveEditor* formants_;
     CurveEditor* consonants_;
 };
