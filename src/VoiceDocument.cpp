@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+#include "VoiceDocument.h"
+
+#include <fstream>
+#include <stdexcept>
+#include <nlohmann/json.hpp>
+
+using Json = nlohmann::ordered_json;
+
+namespace {
+std::string TextField(const Json& data, const char* key)
+{
+    const auto it = data.find(key);
+    if (it == data.end() || it->is_null())
+        return {};
+    if (it->is_string())
+        return it->get<std::string>();
+    return it->dump();
+}
+}
+
+VoiceDocument ReadVoiceDirectory(const std::filesystem::path& directory)
+{
+    std::ifstream input(directory / "voice.json", std::ios::binary);
+    if (!input)
+        throw std::runtime_error("voice.json を開けません。選んだフォルダーの直下にあり、読み取れることを確認してください。");
+
+    Json data;
+    try {
+        data = Json::parse(input);
+    } catch (const Json::parse_error& error) {
+        throw std::runtime_error("voice.json の JSON 形式に誤りがあります（" +
+                                 std::to_string(error.byte) + " バイト目）。");
+    } catch (const Json::exception&) {
+        throw std::runtime_error("voice.json に読み取れない値があります。");
+    }
+    if (!data.is_object())
+        throw std::runtime_error("voice.json の最上位には JSON オブジェクトが必要です。");
+
+    return DescribeVoice(data, directory);
+}
+
+VoiceDocument DescribeVoice(const Json& data, const std::filesystem::path& directory)
+{
+    VoiceDocument voice;
+    voice.name = TextField(data, "name");
+    if (voice.name.empty())
+        voice.name = directory.filename().u8string();
+    std::string license = TextField(data, "license");
+    if (license.empty())
+        license = TextField(data, "LICENSE");
+    std::string pitch = TextField(data, "f0");
+    if (!pitch.empty())
+        pitch += " Hz";
+    voice.fields = {
+        {"説明", TextField(data, "description")},
+        {"バージョン", TextField(data, "version")},
+        {"作者", TextField(data, "parent")},
+        {"声の ID", TextField(data, "ID")},
+        {"基本周波数", pitch},
+        {"摩擦音の強さ", TextField(data, "fricative")},
+        {"著作権", TextField(data, "copyright")},
+        {"ライセンス", license}
+    };
+    voice.json = data.dump(2);
+    return voice;
+}

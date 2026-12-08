@@ -3,4 +3,5 @@
 	url = https://github.com/wxWidgets/wxWidgets.git
 [submodule "lib/NesoraFuru"]
 	path = lib/NesoraFuru
-	url = https://github.com/MucchoSp/NesoraFuru
+	url = https://github.com/MucchoSp/NesoraFuru.git
+	branch = master

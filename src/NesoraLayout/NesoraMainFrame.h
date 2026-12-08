@@ -2,27 +2,39 @@
 // Copyright (c) 2026 MucchoSP
 // SPDX-License-Identifier: MIT
 #pragma once
+
 #include <wx/wx.h>
+#include "../VoiceDocument.h"
 
-#include <NesoraFuru.h>
-
-#ifndef NESORA_MAIN_FRAME_H
-#define NESORA_MAIN_FRAME_H
-
-enum {
-    ID_Hello = 1
-};
+class wxNotebook;
+class VoiceEditor;
 
 class NesoraFuruMainFrame : public wxFrame {
 public:
     NesoraFuruMainFrame();
- 
-private:
-    void OnHello(wxCommandEvent& event);
-    void OnExit(wxCommandEvent& event);
-    void OnAbout(wxCommandEvent& event);
+    ~NesoraFuruMainFrame() override;
 
-    nesora::NesoraFuru furu{"",""};
+private:
+    void OnOpen(wxCommandEvent& event);
+    void OnPreview(wxCommandEvent& event);
+    void StopPreview();
+    void UpdatePreviewButton();
+    void DisplayVoice(const VoiceDocument& voice);
+    void MarkEdited();
+    bool SaveVoice();
+    bool ConfirmChanges();
+
+    wxString directory_;
+    nlohmann::ordered_json data_;
+    std::string savedJson_;
+    bool dirty_ = false;
+    VoiceEditor* editor_;
+    wxButton* save_;
+    wxStaticText* heading_;
+    wxNotebook* tabs_;
+    wxTextCtrl* overview_;
+    wxTextCtrl* json_;
+    wxTextCtrl* previewText_;
+    wxButton* previewButton_;
+    wxString previewWave_;
 };
- 
-#endif // NESORA_MAIN_FRAME_H

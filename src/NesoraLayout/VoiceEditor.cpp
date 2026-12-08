@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT
+#include "VoiceEditor.h"
+#include "CurveEditor.h"
+#include <algorithm>
+#include <cmath>
+#include <wx/notebook.h>
+#include <wx/scrolwin.h>
+
+VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> changed)
+    : wxPanel(parent), data_(data), changed_(std::move(changed))
+{
+    auto* pages = new wxNotebook(this, wxID_ANY);
+    auto* basic = new wxScrolledWindow(pages);
+    basic->SetScrollRate(0, FromDIP(12));
+    auto* form = new wxFlexGridSizer(2, FromDIP(8), FromDIP(12));
+    form->AddGrowableCol(1);
+    const std::pair<const char*, wxString> labels[] = {
+        {"name", wxS("声の名前")}, {"f0", wxS("基本周波数 (Hz)")}, {"fricative", wxS("摩擦音の強さ")},
+        {"version", wxS("バージョン")}, {"parent", wxS("作者")}, {"description", wxS("説明")},
+        {"copyright", wxS("著作権")}, {"license", wxS("ライセンス")}, {"ID", wxS("声の ID")}
+    };
+    for (const auto& [key, label] : labels) {
+        std::string k(key);
+        form->Add(new wxStaticText(basic, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+        auto* input = new wxTextCtrl(basic, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
+                                     k == "description" || k == "license" ? wxTE_MULTILINE : 0);
+        input->SetName(label);
+        if (k == "f0") {
+            auto* line = new wxBoxSizer(wxHORIZONTAL);
+            line->Add(input, 0, wxALIGN_CENTER_VERTICAL);
+            pitch_ = new wxSlider(basic, wxID_ANY, 260, 40, 1200);
+            pitch_->SetName(label);
+            line->Add(pitch_, 1, wxEXPAND | wxLEFT, FromDIP(8));
+            form->Add(line, 1, wxEXPAND);
+            pitch_->Bind(wxEVT_SLIDER, [this, input](wxCommandEvent&) {
+                input->SetValue(wxString::Format("%d", pitch_->GetValue()));
+            });
+        } else {
+            form->Add(input, 1, wxEXPAND);
+        }
+        Field field{k, input, k == "f0" || k == "fricative"};
+        fields_.push_back(field);
+        input->Bind(wxEVT_TEXT, [this, field](wxCommandEvent&) {
+            if (field.numeric) {
+                double v;
+                const bool valid = Number(field, v);
+                field.input->SetBackgroundColour(valid ? wxNullColour : wxColour(255, 222, 222));
+                field.input->Refresh();
+                if (valid) {
+                    data_[field.key] = v;
+                    if (field.key == "f0")
+                        pitch_->SetValue(static_cast<int>(std::clamp(v, 40., 1200.)));
+                }
+            } else {
+                data_[Key(field)] = field.input->GetValue().utf8_string();
+            }
+            changed_();
+        });
+    }
+    auto* margin = new wxBoxSizer(wxVERTICAL);
+    margin->Add(form, 0, wxEXPAND | wxALL, FromDIP(12));
+    basic->SetSizer(margin);
+    formants_ = new CurveEditor(pages, data_, true, changed_);
+    consonants_ = new CurveEditor(pages, data_, false, changed_);
+    pages->AddPage(basic, wxS("基本情報"));
+    pages->AddPage(formants_, wxS("フォルマント"));
+    pages->AddPage(consonants_, wxS("子音"));
+    auto* layout = new wxBoxSizer(wxVERTICAL);
+    layout->Add(pages, 1, wxEXPAND);
+    SetSizer(layout);
+}
+
+std::string VoiceEditor::Key(const Field& f) const
+{
+    if (f.key == "license" && !data_.contains("license") && data_.contains("LICENSE"))
+        return "LICENSE";
+    return f.key;
+}
+
+bool VoiceEditor::Number(const Field& f, double& v) const
+{
+    return f.input->GetValue().ToDouble(&v) && std::isfinite(v) &&
+           (f.key == "f0" ? v > 0 : v >= 0);
+}
+
+void VoiceEditor::Reload()
+{
+    for (const auto& f : fields_) {
+        const auto it = data_.find(Key(f));
+        wxString value;
+        if (it != data_.end() && !it->is_null())
+            value = wxString::FromUTF8(it->is_string() ? it->get<std::string>() : it->dump());
+        f.input->ChangeValue(value);
+        f.input->SetBackgroundColour(wxNullColour);
+        f.input->Refresh();
+        double v;
+        if (f.key == "f0")
+            pitch_->SetValue(Number(f, v) ? static_cast<int>(std::clamp(v, 40., 1200.)) : 260);
+    }
+    formants_->Reload();
+    consonants_->Reload();
+}
+
+void VoiceEditor::CommitCells()
+{
+    formants_->FinishEditing();
+    consonants_->FinishEditing();
+}
+
+bool VoiceEditor::FinishEditing()
+{
+    CommitCells();
+    for (const auto& f : fields_) {
+        double v;
+        if (f.numeric && (data_.contains(f.key) || !f.input->IsEmpty()) && !Number(f, v)) {
+            wxMessageBox(f.key == "f0" ? wxS("基本周波数に 0 より大きい数値を入力してください。")
+                                      : wxS("摩擦音の強さに 0 以上の数値を入力してください。"),
+                         wxS("基本情報"), wxOK | wxICON_INFORMATION, this);
+            return false;
+        }
+    }
+    return true;
+}

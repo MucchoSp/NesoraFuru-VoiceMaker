@@ -13,5 +13,5 @@
 class NesoraFuruVoiceMaker : public wxApp {
 public:
     bool OnInit() override;
+    int OnRun() override;
 };
- 
