@@ -18,11 +18,13 @@ private:
     enum Control {
         Resonance, Brightness, Breath, Pitch, Intonation, Sibilance,
         VowelContrast1, VowelContrast2, Nasality, VowelCore, VowelSheen,
-        SibilanceBalance, ControlCount
+        SibilanceBalance, ResonanceShape, ShiRoundness, HBreath, VoicedNoise, FricativeAttack,
+        ControlCount
     };
     double Position(Control control) const;
     void ApplyVowels(Json& adjusted) const;
-    void ApplySibilants(Json& adjusted) const;
+    void UpdateConsonantSliders();
+    void ApplyConsonants(Json& adjusted) const;
 
     void Apply();
 

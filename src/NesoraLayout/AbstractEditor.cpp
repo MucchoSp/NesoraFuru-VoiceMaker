@@ -5,6 +5,8 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <optional>
+#include <vector>
 #include <utility>
 
 namespace {
@@ -14,6 +16,8 @@ constexpr const char* formantBanks[] = {"u", "i", "A", "a", "m", "n"};
 constexpr const char* nasalPartners[] = {"m", "m", "n", "n"};
 constexpr auto mouthCount = std::size(nasalPartners);
 constexpr const char* sibilants[] = {"s", "sh"};
+constexpr const char* fricatives[] = {"s", "sh", "h"};
+constexpr const char* voicedObstruents[] = {"g", "d", "b", "j"};
 constexpr double frequencyLimit = 23999.0;
 
 const Json* Member(const Json& object, const char* key)
@@ -36,10 +40,116 @@ const Json* ArrayMember(const Json& object, const char* key)
     return array && array->is_array() ? array : nullptr;
 }
 
-const Json* Volumes(const Json& consonants, const char* key)
+const Json* ConsonantTrack(const Json& consonants, const char* phoneme, const char* track)
 {
-    const auto* consonant = Member(consonants, key);
-    return consonant ? ArrayMember(*consonant, "volumes") : nullptr;
+    const auto* consonant = Member(consonants, phoneme);
+    return consonant ? ArrayMember(*consonant, track) : nullptr;
+}
+
+double Gain(double decibels)
+{
+    return std::pow(10., decibels / 20);
+}
+
+bool CanScaleVolumes(const Json* track, double maxDb)
+{
+    const double maxGain = Gain(maxDb);
+    return track && !track->empty() && std::all_of(track->begin(), track->end(), [maxGain](const Json& point) {
+        return std::isfinite(Number(point, "value") * maxGain);
+    });
+}
+
+void ScaleVolumes(Json& track, double decibels)
+{
+    if (decibels == 0) return;
+    const double gain = Gain(decibels);
+    for (auto& point : track) {
+        const double value = Number(point, "value");
+        if (value != 0) point["value"] = value * gain;
+    }
+}
+
+bool CanRoundShi(const Json* track)
+{
+    return track && !track->empty() && std::all_of(track->begin(), track->end(), [](const Json& point) {
+        const auto* vector = ArrayMember(point, "vector");
+        return vector && vector->size() == 3 && std::all_of(vector->begin(), vector->end(), [](const Json& axis) {
+            return axis.is_number() && std::isfinite(axis.get<double>());
+        });
+    });
+}
+
+bool CanAdjustNoise(const Json* track)
+{
+    if (!track) return false;
+    bool hasMixedPoint = false;
+    for (const auto& point : *track) {
+        const double ratio = Number(point, "value");
+        if (!(ratio >= 0 && ratio <= 1)) return false;
+        hasMixedPoint |= ratio > 0 && ratio < 1;
+    }
+    return hasMixedPoint;
+}
+
+struct Attack {
+    double start;
+    double peak;
+    double limit;
+};
+
+std::optional<Attack> FindAttack(const Json* track)
+{
+    if (!track) return std::nullopt;
+
+    // Mei uses five HTS states of at least one 5 ms frame each.
+    constexpr double minPhoneDuration = 0.025;
+    constexpr double samplePeriod = 1. / 48000;
+    std::vector<std::pair<double, double>> fromStart;
+    double firstFromEnd = std::numeric_limits<double>::max();
+    double maxVolume = 0;
+    for (const auto& point : *track) {
+        const double time = Number(point, "time");
+        const double volume = Number(point, "value");
+        if (!std::isfinite(time) || !std::isfinite(volume) || volume < 0) return std::nullopt;
+        maxVolume = std::max(maxVolume, volume);
+        if (time >= 0)
+            fromStart.emplace_back(time, volume);
+        else
+            firstFromEnd = std::min(firstFromEnd, minPhoneDuration + time);
+    }
+
+    std::sort(fromStart.begin(), fromStart.end());
+    if (fromStart.empty() || fromStart.front().second != 0 || maxVolume == 0)
+        return std::nullopt;
+    if (std::adjacent_find(fromStart.begin(), fromStart.end(), [](const auto& a, const auto& b) {
+        return a.first == b.first;
+    }) != fromStart.end()) return std::nullopt;
+
+    const auto peak = std::find_if(fromStart.begin(), fromStart.end(), [maxVolume](const auto& point) {
+        return point.second == maxVolume;
+    });
+    if (peak == fromStart.end()) return std::nullopt;
+
+    const auto next = std::next(peak);
+    const double firstFixed = next == fromStart.end() ? firstFromEnd : std::min(next->first, firstFromEnd);
+    // A custom curve may already depend on a longer phone. In that case, allow shortening only.
+    const double limit = std::max(peak->first, firstFixed - samplePeriod);
+    return Attack{fromStart.front().first, peak->first, limit};
+}
+
+void ScaleAttack(Json& track, const Attack& attack, double ratio)
+{
+    const double duration = attack.peak - attack.start;
+    const double adjustedDuration = duration * std::min(ratio, (attack.limit - attack.start) / duration);
+    if (adjustedDuration == duration) return;
+
+    for (auto& point : track) {
+        const double time = Number(point, "time");
+        if (time > attack.start && time <= attack.peak) {
+            const double fraction = (time - attack.start) / duration;
+            point["time"] = attack.start + fraction * adjustedDuration;
+        }
+    }
 }
 
 bool OrderedFrequencies(const Json& bank)
@@ -142,7 +252,8 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
         };
         addLabel(name, 0);
         addLabel(low, wxALIGN_RIGHT);
-        auto* slider = new wxSlider(parent, wxID_ANY, 0, control == Nasality ? 0 : -100, 100);
+        const bool oneWay = control == Nasality || control == ShiRoundness;
+        auto* slider = new wxSlider(parent, wxID_ANY, 0, oneWay ? 0 : -100, 100);
         slider->SetName(name);
         slider->SetToolTip(tip);
         slider->SetPageSize(10);
@@ -181,6 +292,8 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
               wxS("母音の中域（3.4 kHz付近）の響きを調整します。「えー」「あー」で比べられます。"));
     addSlider(vowels, VowelSheen, wxS("高域の艶"), wxS("控えめ"), wxS("艶やか"),
               wxS("母音の高域（8 kHz付近）の響きを調整します。「母音の芯」と組み合わせられます。"));
+    addSlider(vowels, ResonanceShape, wxS("響きの輪郭"), wxS("丸い"), wxS("尖った"),
+              wxS("母音の共鳴の幅をまとめて広げたり狭めたりします。「あー」「えー」で比べられます。"));
     addSlider(vowels, VowelContrast1, wxS("母音の描き分け（低い山）"), wxS("近づける"), wxS("差を広げる"),
               wxS("母音ごとに違う一番低い共鳴の位置を、互いに近づけたり離したりします。"));
     addSlider(vowels, VowelContrast2, wxS("母音の描き分け（次の山）"), wxS("近づける"), wxS("差を広げる"),
@@ -193,6 +306,14 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
               wxS("「さ」と「し」の系列をまとめて強めたり、弱めたりします。"));
     addSlider(consonants, SibilanceBalance, wxS("「さ」と「し」のバランス"), wxS("「し」寄り"), wxS("「さ」寄り"),
               wxS("サ行の中で「さ」の系列と「し」の系列の強さを振り分けます。「笹」「獅子」で比べられます。"));
+    addSlider(consonants, ShiRoundness, wxS("「し」の丸み"), wxS("元の響き"), wxS("丸い"),
+              wxS("「し」の摩擦音の響きを「あ」側へ少し寄せます。「差し」「寿司」で比べられます。"));
+    addSlider(consonants, HBreath, wxS("ハ行の息の強さ"), wxS("控えめ"), wxS("強い"),
+              wxS("「は」など、hで発音する子音の息の強さを調整します。「はー」「あー」で比べられます。"));
+    addSlider(consonants, VoicedNoise, wxS("濁音のざわつき"), wxS("少ない"), wxS("多い"),
+              wxS("「が・だ・ば・じ」などの子音で、声に混ざるざわつきの量を変えます。"));
+    addSlider(consonants, FricativeAttack, wxS("摩擦音の入りの丸さ"), wxS("素早い"), wxS("ゆるやか"),
+              wxS("「さ」「し」「は」の子音が立ち上がる速さを調整します。後続の点が近い場合は範囲が狭くなります。"));
     controls_->SetSizer(sections);
 
     auto* buttons = new wxBoxSizer(wxHORIZONTAL);
@@ -210,7 +331,7 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
     });
 
     auto* layout = new wxBoxSizer(wxVERTICAL);
-    layout->Add(new wxStaticText(this, wxID_ANY, wxS("調整前の位置は、両方向のつまみは中央、「鼻に抜ける響き」は左端です。")),
+    layout->Add(new wxStaticText(this, wxID_ANY, wxS("調整前の位置は、両方向のつまみは中央、片方向のつまみは左端です。")),
                 0, wxEXPAND | wxALL, FromDIP(8));
     layout->Add(buttons, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
     layout->Add(controls_, 1, wxEXPAND);
@@ -222,10 +343,8 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
 void AbstractEditor::BeginEditing()
 {
     baseline_ = data_;
-    for (std::size_t i = 0; i < sliders_.size(); ++i) {
-        sliders_[i]->SetRange(i == Nasality ? 0 : -100, 100);
-        sliders_[i]->SetValue(0);
-    }
+    sliders_[Resonance]->SetMax(100);
+    for (auto* slider : sliders_) slider->SetValue(0);
 
     bool foundFormants = false;
     bool validFrequencies = true;
@@ -262,6 +381,7 @@ void AbstractEditor::BeginEditing()
     bool nasality = true;
     bool hasVowelPeaks = false;
     bool validVowelHeights = true;
+    bool validVowelWidths = true;
     if (const auto* formants = Member(baseline_, "formants")) {
         for (std::size_t i = 0; i < mouthCount; ++i) {
             const auto* mouth = ArrayMember(*formants, formantBanks[i]);
@@ -280,9 +400,10 @@ void AbstractEditor::BeginEditing()
                 const double height = Number(source, "intencity");
                 const double frequency = Number(source, "frequency");
                 validVowelHeights &= std::isfinite(height) && std::isfinite(frequency) && frequency > 0;
+                const double sourceWidth = Number(source, "width");
+                validVowelWidths &= std::isfinite(sourceWidth) && sourceWidth > 0;
                 if (paired) {
                     const auto& target = (*nasal)[peak];
-                    const double sourceWidth = Number(source, "width");
                     const double targetWidth = Number(target, "width");
                     nasality &= std::isfinite(height) && std::isfinite(Number(target, "intencity")) &&
                                 std::isfinite(sourceWidth) && sourceWidth > 0 &&
@@ -298,6 +419,8 @@ void AbstractEditor::BeginEditing()
     sliders_[Nasality]->Enable(nasality);
     sliders_[VowelCore]->Enable(hasVowelPeaks && validVowelHeights);
     sliders_[VowelSheen]->Enable(hasVowelPeaks && validVowelHeights);
+    sliders_[ResonanceShape]->Enable(hasVowelPeaks && validVowelWidths &&
+                                    std::isfinite(widest * std::exp2(0.35 + 2. / 12)));
 
     const double breath = Number(baseline_, "fricative");
     sliders_[Breath]->Enable(breath >= 0 && breath <= 1);
@@ -311,19 +434,7 @@ void AbstractEditor::BeginEditing()
     const double intonation = Number(baseline_, "intonationScale", 1.0);
     sliders_[Intonation]->Enable(std::isfinite(intonation) && intonation >= 0);
 
-    int volumeTracks = 0;
-    bool validVolumes = true;
-    if (const auto* consonants = Member(baseline_, "consonants")) {
-        for (auto key : sibilants) {
-            const auto* volumes = Volumes(*consonants, key);
-            if (!volumes || volumes->empty()) continue;
-            ++volumeTracks;
-            for (const auto& point : *volumes)
-                validVolumes &= std::isfinite(Number(point, "value") * std::pow(10., 5. / 20));
-        }
-    }
-    sliders_[Sibilance]->Enable(volumeTracks > 0 && validVolumes);
-    sliders_[SibilanceBalance]->Enable(volumeTracks == 2 && validVolumes);
+    UpdateConsonantSliders();
 
     wxString unavailable;
     for (std::size_t i = 0; i < sliders_.size(); ++i) {
@@ -358,9 +469,10 @@ void AbstractEditor::ApplyVowels(Json& adjusted) const
     const double brightness = Position(Brightness);
     const double core = Position(VowelCore);
     const double sheen = Position(VowelSheen);
+    const double shape = Position(ResonanceShape);
     const double nasalMix = 0.20 * Position(Nasality);
     const std::array<double, 2> contrast = {Position(VowelContrast1), Position(VowelContrast2)};
-    if (resonance == 0 && brightness == 0 && core == 0 && sheen == 0 &&
+    if (resonance == 0 && brightness == 0 && core == 0 && sheen == 0 && shape == 0 &&
         nasalMix == 0 && contrast[0] == 0 && contrast[1] == 0) return;
 
     const auto& baseline = baseline_.at("formants");
@@ -397,12 +509,11 @@ void AbstractEditor::ApplyVowels(Json& adjusted) const
         auto bank = formants.find(key);
         if (bank == formants.end() || !bank->is_array()) continue;
         const auto& source = baseline.at(key);
+        const double widthRatio = bankIndex < mouthCount ? ratio * std::exp2(-0.35 * shape) : ratio;
         for (std::size_t i = 0; i < bank->size(); ++i) {
             auto& peak = (*bank)[i];
-            if (ratio != 1) {
-                peak["frequency"] = Number(peak, "frequency") * ratio;
-                peak["width"] = Number(peak, "width") * ratio;
-            }
+            if (ratio != 1) peak["frequency"] = Number(peak, "frequency") * ratio;
+            if (widthRatio != 1) peak["width"] = Number(peak, "width") * widthRatio;
             const double frequency = Number(source[i], "frequency");
             const double baseHeight = Number(peak, "intencity");
             const double brightnessWeight = frequency > 1500 ? std::min(std::log2(frequency / 1500) / 2, 1.) : 0;
@@ -418,20 +529,75 @@ void AbstractEditor::ApplyVowels(Json& adjusted) const
     }
 }
 
-void AbstractEditor::ApplySibilants(Json& adjusted) const
+void AbstractEditor::UpdateConsonantSliders()
+{
+    const auto* section = Member(baseline_, "consonants");
+    const Json empty;
+    const auto& consonants = section ? *section : empty;
+
+    int volumeTracks = 0;
+    bool validVolumes = true;
+    for (auto key : sibilants) {
+        const auto* volumes = ConsonantTrack(consonants, key, "volumes");
+        if (!volumes || volumes->empty()) continue;
+        ++volumeTracks;
+        validVolumes &= CanScaleVolumes(volumes, 5);
+    }
+    sliders_[Sibilance]->Enable(volumeTracks > 0 && validVolumes);
+    sliders_[SibilanceBalance]->Enable(volumeTracks == 2 && validVolumes);
+    sliders_[ShiRoundness]->Enable(CanRoundShi(ConsonantTrack(consonants, "sh", "vowelVetors")));
+    sliders_[HBreath]->Enable(CanScaleVolumes(ConsonantTrack(consonants, "h", "volumes"), 4));
+    sliders_[VoicedNoise]->Enable(std::any_of(std::begin(voicedObstruents), std::end(voicedObstruents),
+        [&](const char* key) { return CanAdjustNoise(ConsonantTrack(consonants, key, "fricatives")); }));
+    sliders_[FricativeAttack]->Enable(std::any_of(std::begin(fricatives), std::end(fricatives),
+        [&](const char* key) { return FindAttack(ConsonantTrack(consonants, key, "volumes")).has_value(); }));
+}
+
+void AbstractEditor::ApplyConsonants(Json& adjusted) const
 {
     const double common = 3 * Position(Sibilance);
     const double balance = 2 * Position(SibilanceBalance);
-    if (common == 0 && balance == 0) return;
+    const double roundness = 0.30 * Position(ShiRoundness);
+    const double hBreath = 4 * Position(HBreath);
+    const double noise = 4 * Position(VoicedNoise);
+    const double attack = Position(FricativeAttack);
+    if (common == 0 && balance == 0 && roundness == 0 && hBreath == 0 && noise == 0 && attack == 0) return;
 
     auto& consonants = adjusted.at("consonants");
+    const auto& source = baseline_.at("consonants");
+    if (attack != 0) {
+        for (auto key : fricatives) {
+            if (const auto timing = FindAttack(ConsonantTrack(source, key, "volumes")))
+                ScaleAttack(consonants.at(key).at("volumes"), *timing, std::exp2(attack));
+        }
+    }
     for (std::size_t i = 0; i < std::size(sibilants); ++i) {
         const double decibels = common + (i == 0 ? balance : -balance);
-        if (decibels == 0 || !Volumes(consonants, sibilants[i])) continue;
-        const double gain = std::pow(10., decibels / 20);
-        for (auto& point : consonants.at(sibilants[i]).at("volumes")) {
-            const double value = Number(point, "value");
-            if (value != 0) point["value"] = value * gain;
+        if (decibels != 0 && ConsonantTrack(source, sibilants[i], "volumes"))
+            ScaleVolumes(consonants.at(sibilants[i]).at("volumes"), decibels);
+    }
+    if (hBreath != 0)
+        ScaleVolumes(consonants.at("h").at("volumes"), hBreath);
+
+    if (roundness != 0) {
+        constexpr std::array<double, 3> mouthA = {1, 0, 0};
+        for (auto& point : consonants.at("sh").at("vowelVetors")) {
+            auto& vector = point.at("vector");
+            for (std::size_t axis = 0; axis < mouthA.size(); ++axis) {
+                const double value = vector[axis].get<double>();
+                if (value != mouthA[axis]) vector[axis] = Blend(value, mouthA[axis], roundness);
+            }
+        }
+    }
+    if (noise != 0) {
+        const double gain = Gain(noise);
+        for (auto key : voicedObstruents) {
+            if (!CanAdjustNoise(ConsonantTrack(source, key, "fricatives"))) continue;
+            for (auto& point : consonants.at(key).at("fricatives")) {
+                const double value = Number(point, "value");
+                if (value > 0 && value < 1)
+                    point["value"] = value * gain / (1 - value + value * gain);
+            }
         }
     }
 }
@@ -440,7 +606,7 @@ void AbstractEditor::Apply()
 {
     Json adjusted = baseline_;
     ApplyVowels(adjusted);
-    ApplySibilants(adjusted);
+    ApplyConsonants(adjusted);
     const double breath = Position(Breath);
     if (breath != 0) {
         const double base = Number(baseline_, "fricative");
