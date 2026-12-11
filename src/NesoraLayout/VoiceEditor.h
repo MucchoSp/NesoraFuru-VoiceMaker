@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "EditHistory.h"
 #include <functional>
 #include <nlohmann/json.hpp>
 #include <wx/wx.h>
@@ -16,12 +17,18 @@ public:
     void Reload();
     void CommitCells();
     bool FinishEditing();
+    bool ConfirmDraft();
+    bool HasDraft() const;
+    const Json& PreviewVoice() const;
+    bool Undo();
 
 private:
+    void RecordEdit(const void* group = nullptr);
     void ReloadBasicFields(bool keepInvalidText = false);
 
     Json& data_;
     std::function<void()> changed_;
+    EditHistory<Json> history_;
     struct Field { std::string key; wxTextCtrl* input; bool numeric; };
     std::vector<Field> fields_;
     bool Number(const Field& field, double& value) const;

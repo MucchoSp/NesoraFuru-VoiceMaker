@@ -28,7 +28,17 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     file->Append(wxID_EXIT, wxS("終了"));
     auto* menus = new wxMenuBar;
     menus->Append(file, wxS("ファイル(&F)"));
+    auto* edit = new wxMenu;
+    edit->Append(wxID_UNDO, wxS("元に戻す	Ctrl+Z"));
+    menus->Append(edit, wxS("編集(&E)"));
     SetMenuBar(menus);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { Undo(); }, wxID_UNDO);
+    Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
+        if (event.GetKeyCode() == 'Z' && event.GetModifiers() == wxMOD_CONTROL)
+            Undo();
+        else
+            event.Skip();
+    });
     file->Enable(wxID_SAVE, false);
     file->Enable(wxID_SAVEAS, false);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
@@ -68,7 +78,7 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     row->Add(previewButton_, 0, wxALIGN_CENTER_VERTICAL);
     preview->Add(row, 1, wxEXPAND | wxALL, FromDIP(6));
     layout->Add(preview, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
-    previewButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Preview(data_); });
+    previewButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Preview(editor_->PreviewVoice()); });
     previewText_->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { UpdatePreviewButton(); });
     aquesInput_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
         auto previous = previewText_->GetValue();
@@ -158,6 +168,16 @@ void NesoraFuruMainFrame::DisplayVoice(const VoiceDocument& voice)
     heading_->GetParent()->Layout();
 }
 
+void NesoraFuruMainFrame::Undo()
+{
+    if (previewText_->HasFocus()) {
+        if (previewText_->CanUndo()) previewText_->Undo();
+        return;
+    }
+    if (!directory_.empty() && editor_->Undo() && tabs_->GetCurrentPage() != editor_)
+        DisplayVoice(DescribeVoice(data_, std::filesystem::u8path(directory_.utf8_string())));
+}
+
 void NesoraFuruMainFrame::MarkEdited()
 {
     auto name = heading_->GetLabelText();
@@ -183,11 +203,12 @@ bool NesoraFuruMainFrame::SaveVoice(bool saveAs)
     }
     const wxFileName target(destination, "voice.json");
     const bool sameFile = target.SameAs(wxFileName(directory_, "voice.json"));
-    if (sameFile && !dirty_) return true;
     if (!sameFile && target.FileExists() &&
         wxMessageBox(target.GetFullPath() + wxS(" を上書きしますか？"), wxS("名前を付けて保存"),
                      wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
         return false;
+    if (!editor_->ConfirmDraft()) return false;
+    if (sameFile && !dirty_) return true;
     const auto dir = std::filesystem::u8path(destination.utf8_string());
     try {
         if (sameFile && ReadVoiceDirectory(dir).json != savedJson_)
@@ -211,7 +232,7 @@ bool NesoraFuruMainFrame::SaveVoice(bool saveAs)
 bool NesoraFuruMainFrame::ConfirmChanges()
 {
     editor_->CommitCells();
-    if (!dirty_) return true;
+    if (!dirty_ && !editor_->HasDraft()) return true;
     wxMessageDialog dialog(this, wxS("編集した声を保存しますか？"), wxS("未保存の変更"),
                            wxYES_NO | wxCANCEL | wxICON_QUESTION);
     dialog.SetYesNoLabels(wxS("保存"), wxS("変更を破棄"));

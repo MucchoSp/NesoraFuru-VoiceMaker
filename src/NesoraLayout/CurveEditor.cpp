@@ -14,8 +14,9 @@ const double missing = std::numeric_limits<double>::quiet_NaN();
 wxString Format(double value) { return wxString::Format("%.9g", value); }
 }
 
-CurveEditor::CurveEditor(wxWindow* parent, Json& data, bool spectrum, std::function<void()> changed)
-    : wxPanel(parent), data_(data), spectrum_(spectrum), changed_(std::move(changed))
+CurveEditor::CurveEditor(wxWindow* parent, Json& data, bool spectrum, std::function<void()> changed,
+                         const Json* comparison)
+    : wxPanel(parent), data_(data), spectrum_(spectrum), comparison_(comparison), changed_(std::move(changed))
 {
     auto* layout = new wxBoxSizer(wxVERTICAL);
     auto* bar = new wxBoxSizer(wxHORIZONTAL);
@@ -64,37 +65,33 @@ CurveEditor::CurveEditor(wxWindow* parent, Json& data, bool spectrum, std::funct
     layout->Add(bar, 0, wxEXPAND | wxALL, FromDIP(6));
     canvas_ = new wxPanel(this);
     canvas_->SetBackgroundStyle(wxBG_STYLE_PAINT);
-    canvas_->SetMinSize(FromDIP(wxSize(240, 128)));
+    canvas_->SetMinSize(FromDIP(wxSize(240, comparison_ ? 108 : 128)));
     canvas_->Bind(wxEVT_PAINT, &CurveEditor::Paint, this);
-    canvas_->Bind(wxEVT_LEFT_DOWN, &CurveEditor::StartDrag, this);
-    canvas_->Bind(wxEVT_MOTION, &CurveEditor::Drag, this);
-    canvas_->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) {
-        if (dragging_) {
-            FitAxes();
-            canvas_->Refresh();
+    if (!comparison_) {
+        canvas_->Bind(wxEVT_LEFT_DOWN, &CurveEditor::StartDrag, this);
+        canvas_->Bind(wxEVT_MOTION, &CurveEditor::Drag, this);
+        canvas_->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) { FinishDrag(); });
+        if (spectrum_) {
+            canvas_->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
+                FinishEditing();
+                const double width = Value(selected_, 2);
+                if (!std::isfinite(width) || !e.GetWheelDelta()) return;
+                const double steps = double(e.GetWheelRotation()) / e.GetWheelDelta();
+                const double adjusted = std::max(1., std::round(width * std::pow(1.1, steps)));
+                if (!std::isfinite(adjusted)) return;
+                SetValue(selected_, 2, adjusted);
+                ShowRow(selected_);
+                FitAxes();
+                canvas_->Refresh();
+                changed_();
+            });
         }
-        dragging_ = false;
-        if (canvas_->HasCapture()) canvas_->ReleaseMouse();
-    });
-    if (spectrum_) {
-        canvas_->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& e) {
-            FinishEditing();
-            const double width = Value(selected_, 2);
-            if (!std::isfinite(width) || !e.GetWheelDelta()) return;
-            const double steps = double(e.GetWheelRotation()) / e.GetWheelDelta();
-            const double adjusted = std::max(1., std::round(width * std::pow(1.1, steps)));
-            if (!std::isfinite(adjusted)) return;
-            SetValue(selected_, 2, adjusted);
-            ShowRow(selected_);
-            FitAxes();
-            canvas_->Refresh();
-            changed_();
-        });
+        canvas_->Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) { FinishDrag(); });
     }
-    canvas_->Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) { dragging_ = false; });
     canvas_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { canvas_->Refresh(); e.Skip(); });
     layout->Add(canvas_, 3, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(6));
-    const wxString hint = spectrum ? wxS("太線は合計、細線は各フォルマントです。ドラッグで周波数と強さ、ホイールで幅を調整できます。")
+    const wxString hint = comparison_ ? wxS("太線は調整後、灰色の破線は調整前、細線は各フォルマントです。")
+        : spectrum ? wxS("太線は合計、細線は各フォルマントです。ドラッグで周波数と強さ、ホイールで幅を調整できます。")
         : wxS("左は開始からの時刻（0 以上）、右は終了までの時刻（負）です。");
     layout->Add(new wxStaticText(this, wxID_ANY, hint), 0, wxALL, FromDIP(6));
     grid_ = new wxGrid(this, wxID_ANY);
@@ -124,7 +121,8 @@ CurveEditor::CurveEditor(wxWindow* parent, Json& data, bool spectrum, std::funct
             changed_();
         }
     });
-    layout->Add(grid_, 2, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(6));
+    if (comparison_) grid_->Hide();
+    else layout->Add(grid_, 2, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(6));
     SetSizer(layout);
 }
 
@@ -169,8 +167,19 @@ void CurveEditor::SetValue(int row, int col, double v)
     else point["value"] = v;
 }
 
+void CurveEditor::FinishDrag()
+{
+    if (!dragging_) return;
+    dragging_ = false;
+    if (canvas_->HasCapture()) canvas_->ReleaseMouse();
+    FitAxes();
+    canvas_->Refresh();
+    changed_();
+}
+
 void CurveEditor::FinishEditing()
 {
+    FinishDrag();
     if (grid_->IsCellEditControlEnabled()) grid_->DisableCellEditControl();
 }
 
@@ -210,6 +219,11 @@ void CurveEditor::Reload()
 
 void CurveEditor::RefreshValues()
 {
+    const auto* points = Points();
+    if (grid_->GetNumberRows() != (points ? static_cast<int>(points->size()) : 0)) {
+        ShowTrack();
+        return;
+    }
     for (int row = 0; row < grid_->GetNumberRows(); ++row) ShowRow(row);
     FitAxes();
     canvas_->Refresh();
@@ -285,6 +299,15 @@ void CurveEditor::ChangePointCount(bool add)
     changed_();
 }
 
+const CurveEditor::Json* CurveEditor::ComparisonPoints() const
+{
+    if (!comparison_) return nullptr;
+    const auto banks = comparison_->find("formants");
+    if (banks == comparison_->end() || !banks->is_object()) return nullptr;
+    const auto bank = banks->find(activePhoneme_);
+    return bank == banks->end() ? nullptr : &*bank;
+}
+
 void CurveEditor::FitAxes()
 {
     left_ = spectrum_ ? (scale_->GetSelection() == 0 ? 80 : 0) : -20;
@@ -305,7 +328,9 @@ void CurveEditor::FitAxes()
         }
     }
     if (spectrum_) {
-        for (double height : Spectrum(256).sum)
+        for (double height : Spectrum(256, Points()).sum)
+            top_ = std::max(top_, height * 1.1);
+        for (double height : Spectrum(256, ComparisonPoints()).sum)
             top_ = std::max(top_, height * 1.1);
     } else {
         right_ = std::max(right_, -left_);
@@ -320,16 +345,22 @@ double CurveEditor::FrequencyAt(double fraction) const
     return left_ + (right_ - left_) * fraction;
 }
 
-CurveEditor::Curves CurveEditor::Spectrum(int steps)
+CurveEditor::Curves CurveEditor::Spectrum(int steps, const Json* points)
 {
     // Match the sum of Gaussian bands used by the voiced source.
     Curves curves;
+    if (!points || !points->is_array()) return curves;
     curves.sum.resize(steps + 1);
     std::vector<double> frequencies(steps + 1);
     for (int i = 0; i <= steps; ++i) frequencies[i] = FrequencyAt(double(i) / steps);
-    curves.bands.resize(grid_->GetNumberRows());
-    for (int row = 0; row < grid_->GetNumberRows(); ++row) {
-        const double f = Value(row, 0), h = Value(row, 1), w = Value(row, 2);
+    curves.bands.resize(points->size());
+    for (std::size_t row = 0; row < points->size(); ++row) {
+        const auto& peak = (*points)[row];
+        auto value = [&](const char* key) {
+            const auto it = peak.find(key);
+            return it != peak.end() && it->is_number() ? it->get<double>() : missing;
+        };
+        const double f = value(bands[0]), h = value(bands[1]), w = value(bands[2]);
         if (!std::isfinite(f) || !std::isfinite(h) || !(w > 0)) continue;
         auto& band = curves.bands[row];
         band.resize(steps + 1);
@@ -418,7 +449,7 @@ void CurveEditor::Paint(wxPaintEvent&)
     dc.SetPen(wxPen(wxColour(34, 122, 136), FromDIP(2)));
     const int count = grid_->GetNumberRows();
     if (spectrum_ && count) {
-        const auto curves = Spectrum(r.width);
+        const auto curves = Spectrum(r.width, Points());
         std::vector<wxPoint> line(r.width + 1);
         auto draw = [&](const std::vector<double>& heights, const wxPen& pen) {
             if (heights.empty()) return;
@@ -430,10 +461,14 @@ void CurveEditor::Paint(wxPaintEvent&)
             dc.DrawLines(static_cast<int>(line.size()), line.data());
         };
         for (int i = 0; i < count; ++i)
-            draw(curves.bands[i], wxPen(i == selected_ ? wxColour(200, 116, 52) : wxColour(130, 155, 180),
+            draw(curves.bands[i], wxPen(!comparison_ && i == selected_ ? wxColour(200, 116, 52) : wxColour(130, 155, 180),
                                         FromDIP(1), wxPENSTYLE_SHORT_DASH));
+        if (comparison_)
+            draw(Spectrum(r.width, ComparisonPoints()).sum,
+                 wxPen(wxColour(110, 115, 124), FromDIP(2), wxPENSTYLE_SHORT_DASH));
         draw(curves.sum, wxPen(wxColour(34, 122, 136), FromDIP(2)));
     }
+    if (comparison_) return;
     const int col = IsVector() ? component_->GetSelection() + 1 : 1;
     if (!spectrum_) {
         // Start-relative and end-relative points have different origins.
@@ -500,5 +535,4 @@ void CurveEditor::Drag(wxMouseEvent& e)
              std::round((bottom + v*(top_-bottom))*1000)/1000.);
     ShowRow(selected_);
     canvas_->Refresh();
-    changed_();
 }

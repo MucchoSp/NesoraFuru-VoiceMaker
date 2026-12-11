@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "AbstractEditor.h"
+#include "CurveEditor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -260,7 +261,12 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
         sliders_[control] = slider;
         rows->Add(slider, 1, wxEXPAND);
         addLabel(high, 0);
-        slider->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) { Apply(); });
+        slider->Bind(wxEVT_SCROLL_THUMBTRACK, [this, slider](wxScrollEvent&) { ChangeSettings(slider); });
+        slider->Bind(wxEVT_SCROLL_THUMBRELEASE, [this, slider](wxScrollEvent&) {
+            ChangeSettings(slider);
+            history_.EndGroup();
+        });
+        slider->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) { ChangeSettings(); });
     };
 
     const auto general = addSection(wxS("声全体"));
@@ -282,7 +288,7 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
         const bool match = matchPitch_->GetValue();
         sliders_[Pitch]->Enable(match);
         if (!match) sliders_[Pitch]->SetValue(0);
-        Apply();
+        ChangeSettings();
     });
     addSlider(general, Intonation, wxS("抑揚"), wxS("平ら"), wxS("起伏が大きい"),
               wxS("文章の平均音程を保ちながら、音程の上がり下がりを伸び縮みさせます。"));
@@ -322,27 +328,35 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
     original->SetToolTip(wxS("下に入力した文章を、抽象編集タブを開いた時点の声で読み上げます。"));
     reset_->SetToolTip(wxS("このタブのつまみとチェックを、開いた時点の状態に戻します。"));
     buttons->Add(original, 0, wxRIGHT, FromDIP(8));
-    buttons->Add(reset_);
+    buttons->Add(reset_, 0, wxRIGHT, FromDIP(8));
+    confirm_ = new wxButton(this, wxID_ANY, wxS("調整を確定…"));
+    confirm_->SetToolTip(wxS("確認後、下書きの調整を編集中の声に反映します。"));
+    buttons->Add(confirm_);
+    confirm_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ConfirmDraft(); });
     original->Bind(wxEVT_BUTTON, [this, preview = std::move(preview)](wxCommandEvent&) { preview(baseline_); });
     reset_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        data_ = baseline_;
-        BeginEditing();
-        changed_();
+        Settings initial{};
+        initial[ControlCount] = Member(baseline_, "matchVoiceF0") && baseline_.at("matchVoiceF0") == true;
+        RestoreSettings(initial);
+        ChangeSettings();
     });
 
     auto* layout = new wxBoxSizer(wxVERTICAL);
     layout->Add(new wxStaticText(this, wxID_ANY, wxS("調整前の位置は、両方向のつまみは中央、片方向のつまみは左端です。")),
                 0, wxEXPAND | wxALL, FromDIP(8));
     layout->Add(buttons, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
+    graph_ = new CurveEditor(this, draft_, true, {}, &baseline_);
+    layout->Add(graph_, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
     layout->Add(controls_, 1, wxEXPAND);
     status_ = new wxStaticText(controls_, wxID_ANY, {});
     sections->Add(status_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
     SetSizer(layout);
 }
 
-void AbstractEditor::BeginEditing()
+void AbstractEditor::BeginEditing(bool reloadGraph)
 {
     baseline_ = data_;
+    draft_ = baseline_;
     sliders_[Resonance]->SetMax(100);
     for (auto* slider : sliders_) slider->SetValue(0);
 
@@ -454,8 +468,65 @@ void AbstractEditor::BeginEditing()
     status_->Show(!status.empty());
     status_->Wrap(FromDIP(460));
     reset_->Disable();
+    confirm_->Disable();
+    history_.Reset(ReadSettings());
+    if (reloadGraph) graph_->Reload();
+    else graph_->RefreshValues();
     controls_->Layout();
     controls_->FitInside();
+}
+
+AbstractEditor::Settings AbstractEditor::ReadSettings() const
+{
+    Settings settings{};
+    for (std::size_t i = 0; i < sliders_.size(); ++i)
+        settings[i] = sliders_[i]->GetValue();
+    settings[ControlCount] = matchPitch_->GetValue();
+    return settings;
+}
+
+void AbstractEditor::RestoreSettings(const Settings& settings)
+{
+    for (std::size_t i = 0; i < sliders_.size(); ++i)
+        sliders_[i]->SetValue(settings[i]);
+    const bool match = settings[ControlCount] != 0;
+    matchPitch_->SetValue(match);
+    sliders_[Pitch]->Enable(match && matchPitch_->IsThisEnabled());
+}
+
+void AbstractEditor::ChangeSettings(const void* group)
+{
+    if (history_.Record(ReadSettings(), group)) Apply();
+}
+
+bool AbstractEditor::Undo()
+{
+    Settings settings{};
+    if (!history_.Undo(settings)) return false;
+    RestoreSettings(settings);
+    Apply();
+    return true;
+}
+
+bool AbstractEditor::ConfirmDraft(bool allowDiscard)
+{
+    if (!HasDraft()) return true;
+
+    const long choices = allowDiscard ? wxYES_NO | wxCANCEL | wxCANCEL_DEFAULT
+                                      : wxOK | wxCANCEL | wxCANCEL_DEFAULT;
+    wxMessageDialog dialog(this, wxS("抽象編集の下書きを編集中の声に反映しますか？"),
+                           wxS("抽象編集の確定"), choices | wxICON_QUESTION);
+    if (allowDiscard) dialog.SetYesNoCancelLabels(wxS("確定"), wxS("破棄"), wxS("キャンセル"));
+    else dialog.SetOKCancelLabels(wxS("確定"), wxS("キャンセル"));
+
+    const int answer = dialog.ShowModal();
+    if (answer == wxID_CANCEL) return false;
+    if (answer == wxID_OK || answer == wxID_YES) {
+        data_ = draft_;
+        changed_();
+    }
+    BeginEditing();
+    return true;
 }
 
 double AbstractEditor::Position(Control control) const
@@ -623,9 +694,10 @@ void AbstractEditor::Apply()
         const double base = Number(baseline_, "intonationScale", 1.0);
         adjusted["intonationScale"] = intonation < 0 ? base * (1 + intonation) : base + 0.8 * intonation;
     }
-    reset_->Enable(adjusted != baseline_);
-    if (adjusted != data_) {
-        data_ = std::move(adjusted);
-        changed_();
+    if (adjusted != draft_) {
+        draft_ = std::move(adjusted);
+        graph_->RefreshValues();
     }
+    reset_->Enable(HasDraft());
+    confirm_->Enable(HasDraft());
 }

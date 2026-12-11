@@ -15,6 +15,7 @@ public:
     ~NesoraFuruMainFrame() override;
 
 private:
+    void Undo();
     void OnOpen(wxCommandEvent& event);
     void Preview(const nlohmann::ordered_json& voice);
     void StopPreview();

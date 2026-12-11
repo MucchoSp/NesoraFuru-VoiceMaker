@@ -40,11 +40,24 @@ VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> cha
             form->Add(matchPitch_);
             matchPitch_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
                 data_["matchVoiceF0"] = matchPitch_->GetValue();
-                changed_();
+                RecordEdit();
             });
-            pitch_->Bind(wxEVT_SLIDER, [this, input](wxCommandEvent&) {
-                input->SetValue(wxString::Format("%d", pitch_->GetValue()));
+            auto updatePitch = [this, input](const void* group) {
+                const double pitch = pitch_->GetValue();
+                if (data_.contains("f0") && data_["f0"] == pitch &&
+                    input->GetValue() == wxString::Format("%d", pitch_->GetValue())) return;
+                data_["f0"] = pitch;
+                input->ChangeValue(wxString::Format("%d", pitch_->GetValue()));
+                input->SetBackgroundColour(wxNullColour);
+                input->Refresh();
+                RecordEdit(group);
+            };
+            pitch_->Bind(wxEVT_SCROLL_THUMBTRACK, [this, updatePitch](wxScrollEvent&) { updatePitch(pitch_); });
+            pitch_->Bind(wxEVT_SCROLL_THUMBRELEASE, [this, updatePitch](wxScrollEvent&) {
+                updatePitch(pitch_);
+                history_.EndGroup();
             });
+            pitch_->Bind(wxEVT_SLIDER, [updatePitch](wxCommandEvent&) { updatePitch(nullptr); });
         } else {
             form->Add(input, 1, wxEXPAND);
         }
@@ -64,33 +77,40 @@ VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> cha
             } else {
                 data_[field.key] = field.input->GetValue().utf8_string();
             }
-            changed_();
+            RecordEdit(field.input);
+        });
+        input->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) {
+            history_.EndGroup();
+            event.Skip();
         });
     }
     auto* margin = new wxBoxSizer(wxVERTICAL);
     margin->Add(form, 0, wxEXPAND | wxALL, FromDIP(12));
     basic->SetSizer(margin);
-    formants_ = new CurveEditor(pages, data_, true, changed_);
-    consonants_ = new CurveEditor(pages, data_, false, changed_);
+    formants_ = new CurveEditor(pages, data_, true, [this] { RecordEdit(); });
+    consonants_ = new CurveEditor(pages, data_, false, [this] { RecordEdit(); });
     abstract_ = new AbstractEditor(pages, data_, [this] {
         ReloadBasicFields(true);
-        changed_();
+        formants_->RefreshValues();
+        consonants_->RefreshValues();
+        RecordEdit();
     }, std::move(preview));
     pages->AddPage(abstract_, wxS("抽象編集"));
     pages->AddPage(basic, wxS("基本情報"));
     pages->AddPage(formants_, wxS("フォルマント"));
     pages->AddPage(consonants_, wxS("子音"));
-    pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING, [this](wxBookCtrlEvent& event) {
+    pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING, [this, pages](wxBookCtrlEvent& event) {
         CommitCells();
+        history_.EndGroup();
+        // On Windows, the native changing event may still report the old selection.
+        if (pages->GetCurrentPage() == abstract_ && !abstract_->ConfirmDraft(true)) {
+            event.Veto();
+            return;
+        }
         event.Skip();
     });
     pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this, pages](wxBookCtrlEvent& event) {
-        // The native Windows changing event can still report the old selection.
         if (pages->GetCurrentPage() == abstract_) abstract_->BeginEditing();
-        if (event.GetOldSelection() != wxNOT_FOUND && pages->GetPage(event.GetOldSelection()) == abstract_) {
-            formants_->RefreshValues();
-            consonants_->RefreshValues();
-        }
         event.Skip();
     });
     auto* layout = new wxBoxSizer(wxVERTICAL);
@@ -125,12 +145,57 @@ void VoiceEditor::ReloadBasicFields(bool keepInvalidText)
     }
 }
 
+void VoiceEditor::RecordEdit(const void* group)
+{
+    if (history_.Record(data_, group)) changed_();
+}
+
+bool VoiceEditor::HasDraft() const
+{
+    return abstract_->HasDraft();
+}
+
+bool VoiceEditor::ConfirmDraft()
+{
+    return abstract_->ConfirmDraft();
+}
+
+const VoiceEditor::Json& VoiceEditor::PreviewVoice() const
+{
+    return HasDraft() ? abstract_->Draft() : data_;
+}
+
+bool VoiceEditor::Undo()
+{
+    CommitCells();
+    if (abstract_->IsShown() && abstract_->Undo()) return true;
+    for (const auto& field : fields_) {
+        double value;
+        if (field.input->HasFocus() && field.numeric && !Number(field, value)) {
+            ReloadBasicFields();
+            history_.EndGroup();
+            return true;
+        }
+    }
+    if (!history_.Undo(data_)) return false;
+
+    ReloadBasicFields();
+    for (const auto& field : fields_)
+        if (field.input->HasFocus()) field.input->SetInsertionPointEnd();
+    formants_->RefreshValues();
+    consonants_->RefreshValues();
+    abstract_->BeginEditing();
+    changed_();
+    return true;
+}
+
 void VoiceEditor::Reload()
 {
+    history_.Reset(data_);
     ReloadBasicFields();
     formants_->Reload();
     consonants_->Reload();
-    abstract_->BeginEditing();
+    abstract_->BeginEditing(true);
 }
 
 void VoiceEditor::CommitCells()

@@ -11,16 +11,19 @@ class wxGrid;
 class CurveEditor : public wxPanel {
 public:
     using Json = nlohmann::ordered_json;
-    CurveEditor(wxWindow* parent, Json& data, bool spectrum, std::function<void()> changed);
+    CurveEditor(wxWindow* parent, Json& data, bool spectrum, std::function<void()> changed,
+                const Json* comparison = nullptr);
     void Reload();
     void FinishEditing();
     void RefreshValues();
 
 private:
     Json* Points();
+    const Json* ComparisonPoints() const;
     bool IsVector() const;
     double Value(int row, int col);
     void SetValue(int row, int col, double value);
+    void FinishDrag();
     void ShowTrack();
     void ShowRow(int row);
     void Select(int row);
@@ -29,7 +32,7 @@ private:
         std::vector<std::vector<double>> bands;
         std::vector<double> sum;
     };
-    Curves Spectrum(int steps);
+    Curves Spectrum(int steps, const Json* points);
     double FrequencyAt(double fraction) const;
     wxRect Plot() const;
     wxRect TimePlot(bool negative) const;
@@ -41,6 +44,7 @@ private:
 
     Json& data_;
     bool spectrum_;
+    const Json* comparison_;
     std::function<void()> changed_;
     wxChoice* phoneme_ = nullptr;
     wxBoxSizer* vowels_ = nullptr;
