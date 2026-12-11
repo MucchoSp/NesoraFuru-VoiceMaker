@@ -6,8 +6,10 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <optional>
 #include <vector>
+#include <wx/stdpaths.h>
 #include <utility>
 
 namespace {
@@ -243,83 +245,69 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
         sections->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
         return std::make_pair(box->GetStaticBox(), rows);
     };
-    auto addSlider = [&](const auto& section, Control control, const wxString& name,
-                         const wxString& low, const wxString& high, const wxString& tip) {
-        const auto [parent, rows] = section;
+    static constexpr const char* operations[] = {
+        "resonance", "brightness", "pitch", "sibilance", "vowel-contrast1", "vowel-contrast2",
+        "nasality", "vowel-core", "vowel-sheen", "sibilance-balance", "shi-roundness",
+        "voiced-noise", "fricative-attack",
+    };
+    static_assert(std::size(operations) == ControlCount);
+    const auto executable = std::filesystem::u8path(wxStandardPaths::Get().GetExecutablePath().utf8_string());
+    std::vector<std::string> errors;
+    definitions_ = AbstractControl::Load(executable.parent_path() / "abstract-controls", errors);
+    std::map<std::string, std::pair<wxStaticBox*, wxFlexGridSizer*>> groups;
+    for (const auto& rule : definitions_) {
+        const auto native = std::find(std::begin(operations), std::end(operations), rule.operation);
+        if (!rule.formula && native == std::end(operations)) {
+            errors.push_back(rule.id + ": unknown operation " + rule.operation);
+            continue;
+        }
+        auto group = groups.find(rule.section);
+        if (group == groups.end())
+            group = groups.emplace(rule.section, addSection(wxString::FromUTF8(rule.section))).first;
+        const auto [parent, rows] = group->second;
+        const auto name = wxString::FromUTF8(rule.label);
+        const auto tip = wxString::FromUTF8(rule.tooltip);
         auto addLabel = [&](const wxString& text, int flags) {
             auto* label = new wxStaticText(parent, wxID_ANY, text);
             label->SetToolTip(tip);
             rows->Add(label, 0, wxALIGN_CENTER_VERTICAL | flags);
         };
         addLabel(name, 0);
-        addLabel(low, wxALIGN_RIGHT);
-        const bool oneWay = control == Nasality || control == ShiRoundness;
-        auto* slider = new wxSlider(parent, wxID_ANY, 0, oneWay ? 0 : -100, 100);
+        addLabel(wxString::FromUTF8(rule.low), wxALIGN_RIGHT);
+        auto* slider = new wxSlider(parent, wxID_ANY, 0, rule.minimum < rule.neutral ? -100 : 0,
+                                    rule.maximum > rule.neutral ? 100 : 0);
         slider->SetName(name);
         slider->SetToolTip(tip);
         slider->SetPageSize(10);
-        sliders_[control] = slider;
+        entries_.push_back({&rule, slider});
         rows->Add(slider, 1, wxEXPAND);
-        addLabel(high, 0);
+        addLabel(wxString::FromUTF8(rule.high), 0);
         slider->Bind(wxEVT_SCROLL_THUMBTRACK, [this, slider](wxScrollEvent&) { ChangeSettings(slider); });
         slider->Bind(wxEVT_SCROLL_THUMBRELEASE, [this, slider](wxScrollEvent&) {
             ChangeSettings(slider);
             history_.EndGroup();
         });
         slider->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) { ChangeSettings(); });
-    };
 
-    const auto general = addSection(wxS("声全体"));
-    addSlider(general, Resonance, wxS("響きの高さ"), wxS("低い"), wxS("高い"),
-              wxS("声の音程を保ちながら、響く周波数を全体で上下させます。"));
-    addSlider(general, Brightness, wxS("明るさ"), wxS("落ち着いた"), wxS("明るい"),
-              wxS("高い帯域の響きを広く強めたり、弱めたりします。"));
-    addSlider(general, Breath, wxS("息の混ざり"), wxS("澄んだ"), wxS("息まじり"),
-              wxS("母音と「ん」で、声に混ざる息の量を変えます。"));
-    addSlider(general, Pitch, wxS("声の高さ"), wxS("低い"), wxS("高い"),
-              wxS("平均音程を半音単位で上下させます。下のチェックを入れると動かせます。"));
-    matchPitch_ = new wxCheckBox(general.first, wxID_ANY, wxS("平均音程を声の設定に合わせる"));
-    matchPitch_->SetToolTip(wxS("読み上げの平均音程を、この声の基本周波数に合わせます。"));
-    general.second->AddSpacer(1);
-    general.second->AddSpacer(1);
-    general.second->Add(matchPitch_, 0, wxALIGN_CENTER_VERTICAL);
-    general.second->AddSpacer(1);
-    matchPitch_->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
-        const bool match = matchPitch_->GetValue();
-        sliders_[Pitch]->Enable(match);
-        if (!match) sliders_[Pitch]->SetValue(0);
-        ChangeSettings();
-    });
-    addSlider(general, Intonation, wxS("抑揚"), wxS("平ら"), wxS("起伏が大きい"),
-              wxS("文章の平均音程を保ちながら、音程の上がり下がりを伸び縮みさせます。"));
+        if (native != std::end(operations)) {
+            const auto control = native - std::begin(operations);
+            sliders_[control] = slider;
+            if (control != Pitch) continue;
 
-    const auto vowels = addSection(wxS("母音の響き"));
-    addSlider(vowels, VowelCore, wxS("母音の芯"), wxS("控えめ"), wxS("くっきり"),
-              wxS("母音の中域（3.4 kHz付近）の響きを調整します。「えー」「あー」で比べられます。"));
-    addSlider(vowels, VowelSheen, wxS("高域の艶"), wxS("控えめ"), wxS("艶やか"),
-              wxS("母音の高域（8 kHz付近）の響きを調整します。「母音の芯」と組み合わせられます。"));
-    addSlider(vowels, ResonanceShape, wxS("響きの輪郭"), wxS("丸い"), wxS("尖った"),
-              wxS("母音の共鳴の幅をまとめて広げたり狭めたりします。「あー」「えー」で比べられます。"));
-    addSlider(vowels, VowelContrast1, wxS("母音の描き分け（低い山）"), wxS("近づける"), wxS("差を広げる"),
-              wxS("母音ごとに違う一番低い共鳴の位置を、互いに近づけたり離したりします。"));
-    addSlider(vowels, VowelContrast2, wxS("母音の描き分け（次の山）"), wxS("近づける"), wxS("差を広げる"),
-              wxS("母音ごとに違う二番目の共鳴の位置を、互いに近づけたり離したりします。"));
-    addSlider(vowels, Nasality, wxS("鼻に抜ける響き"), wxS("元の響き"), wxS("鼻に抜ける"),
-              wxS("母音の響きを「ん」に使う響きに少し近づけます。「あー」と「んー」で比べられます。"));
-
-    const auto consonants = addSection(wxS("子音"));
-    addSlider(consonants, Sibilance, wxS("サ行の強さ"), wxS("控えめ"), wxS("くっきり"),
-              wxS("「さ」と「し」の系列をまとめて強めたり、弱めたりします。"));
-    addSlider(consonants, SibilanceBalance, wxS("「さ」と「し」のバランス"), wxS("「し」寄り"), wxS("「さ」寄り"),
-              wxS("サ行の中で「さ」の系列と「し」の系列の強さを振り分けます。「笹」「獅子」で比べられます。"));
-    addSlider(consonants, ShiRoundness, wxS("「し」の丸み"), wxS("元の響き"), wxS("丸い"),
-              wxS("「し」の摩擦音の響きを「あ」側へ少し寄せます。「差し」「寿司」で比べられます。"));
-    addSlider(consonants, HBreath, wxS("ハ行の息の強さ"), wxS("控えめ"), wxS("強い"),
-              wxS("「は」など、hで発音する子音の息の強さを調整します。「はー」「あー」で比べられます。"));
-    addSlider(consonants, VoicedNoise, wxS("濁音のざわつき"), wxS("少ない"), wxS("多い"),
-              wxS("「が・だ・ば・じ」などの子音で、声に混ざるざわつきの量を変えます。"));
-    addSlider(consonants, FricativeAttack, wxS("摩擦音の入りの丸さ"), wxS("素早い"), wxS("ゆるやか"),
-              wxS("「さ」「し」「は」の子音が立ち上がる速さを調整します。後続の点が近い場合は範囲が狭くなります。"));
+            matchPitch_ = new wxCheckBox(parent, wxID_ANY, wxS("平均音程を声の設定に合わせる"));
+            matchPitch_->SetToolTip(wxS("読み上げの平均音程を、この声の基本周波数に合わせます。"));
+            rows->AddSpacer(1);
+            rows->AddSpacer(1);
+            rows->Add(matchPitch_, 0, wxALIGN_CENTER_VERTICAL);
+            rows->AddSpacer(1);
+            matchPitch_->Bind(wxEVT_CHECKBOX, [this, slider](wxCommandEvent&) {
+                const bool match = matchPitch_->GetValue();
+                slider->Enable(match);
+                if (!match) slider->SetValue(0);
+                ChangeSettings();
+            });
+        }
+    }
     controls_->SetSizer(sections);
 
     auto* buttons = new wxBoxSizer(wxHORIZONTAL);
@@ -332,11 +320,20 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
     confirm_ = new wxButton(this, wxID_ANY, wxS("調整を確定…"));
     confirm_->SetToolTip(wxS("確認後、下書きの調整を編集中の声に反映します。"));
     buttons->Add(confirm_);
+    if (!errors.empty()) {
+        auto* details = new wxButton(this, wxID_ANY, wxS("定義ファイルのエラー"));
+        buttons->Add(details, 0, wxLEFT, FromDIP(8));
+        wxString message;
+        for (const auto& error : errors) message += wxString::FromUTF8(error) + "\n";
+        details->Bind(wxEVT_BUTTON, [this, message](wxCommandEvent&) {
+            wxMessageBox(message, wxS("抽象編集の定義"), wxOK | wxICON_WARNING, this);
+        });
+    }
     confirm_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ConfirmDraft(); });
     original->Bind(wxEVT_BUTTON, [this, preview = std::move(preview)](wxCommandEvent&) { preview(baseline_); });
     reset_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        Settings initial{};
-        initial[ControlCount] = Member(baseline_, "matchVoiceF0") && baseline_.at("matchVoiceF0") == true;
+        Settings initial(entries_.size() + 1, 0);
+        initial.back() = Member(baseline_, "matchVoiceF0") && baseline_.at("matchVoiceF0") == true;
         RestoreSettings(initial);
         ChangeSettings();
     });
@@ -345,6 +342,9 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
     layout->Add(new wxStaticText(this, wxID_ANY, wxS("調整前の位置は、両方向のつまみは中央、片方向のつまみは左端です。")),
                 0, wxEXPAND | wxALL, FromDIP(8));
     layout->Add(buttons, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
+    formulaNotice_ = new wxStaticText(this, wxID_ANY, {});
+    formulaNotice_->Hide();
+    layout->Add(formulaNotice_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
     graph_ = new CurveEditor(this, draft_, true, {}, &baseline_);
     layout->Add(graph_, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
     layout->Add(controls_, 1, wxEXPAND);
@@ -355,10 +355,17 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
 
 void AbstractEditor::BeginEditing(bool reloadGraph)
 {
+    deferredHistory_.reset();
     baseline_ = data_;
     draft_ = baseline_;
-    sliders_[Resonance]->SetMax(100);
-    for (auto* slider : sliders_) slider->SetValue(0);
+    formulaError_.clear();
+    ShowFormulaError();
+    for (const auto& entry : entries_) {
+        if (entry.widget == sliders_[Resonance])
+            entry.widget->SetMax(entry.definition->maximum > 0 ? 100 : 0);
+        entry.widget->SetValue(0);
+        if (entry.definition->formula) entry.widget->Enable(entry.definition->HasTargets(baseline_));
+    }
 
     bool foundFormants = false;
     bool validFrequencies = true;
@@ -386,16 +393,15 @@ void AbstractEditor::BeginEditing(bool reloadGraph)
     if (highest > 0) resonanceLimit_ = std::clamp(frequencyLimit / highest, 1., resonanceLimit_);
     if (widest > std::numeric_limits<double>::max() / resonanceLimit_)
         resonanceLimit_ = std::numeric_limits<double>::max() / widest;
-    sliders_[Resonance]->Enable(foundFormants && validFrequencies && validWidths);
-    sliders_[Brightness]->Enable(foundFormants && validFrequencies && validHeights);
-    if (resonanceLimit_ == 1.) sliders_[Resonance]->SetMax(0);
+    EnableSlider(Resonance, foundFormants && validFrequencies && validWidths);
+    EnableSlider(Brightness, foundFormants && validFrequencies && validHeights);
+    if (resonanceLimit_ == 1. && sliders_[Resonance]) sliders_[Resonance]->SetMax(0);
 
     bool contrast1 = true;
     bool contrast2 = true;
     bool nasality = true;
     bool hasVowelPeaks = false;
     bool validVowelHeights = true;
-    bool validVowelWidths = true;
     if (const auto* formants = Member(baseline_, "formants")) {
         for (std::size_t i = 0; i < mouthCount; ++i) {
             const auto* mouth = ArrayMember(*formants, formantBanks[i]);
@@ -415,7 +421,6 @@ void AbstractEditor::BeginEditing(bool reloadGraph)
                 const double frequency = Number(source, "frequency");
                 validVowelHeights &= std::isfinite(height) && std::isfinite(frequency) && frequency > 0;
                 const double sourceWidth = Number(source, "width");
-                validVowelWidths &= std::isfinite(sourceWidth) && sourceWidth > 0;
                 if (paired) {
                     const auto& target = (*nasal)[peak];
                     const double targetWidth = Number(target, "width");
@@ -428,39 +433,36 @@ void AbstractEditor::BeginEditing(bool reloadGraph)
     } else {
         contrast1 = contrast2 = nasality = false;
     }
-    sliders_[VowelContrast1]->Enable(contrast1);
-    sliders_[VowelContrast2]->Enable(contrast2);
-    sliders_[Nasality]->Enable(nasality);
-    sliders_[VowelCore]->Enable(hasVowelPeaks && validVowelHeights);
-    sliders_[VowelSheen]->Enable(hasVowelPeaks && validVowelHeights);
-    sliders_[ResonanceShape]->Enable(hasVowelPeaks && validVowelWidths &&
-                                    std::isfinite(widest * std::exp2(0.35 + 2. / 12)));
+    EnableSlider(VowelContrast1, contrast1);
+    EnableSlider(VowelContrast2, contrast2);
+    EnableSlider(Nasality, nasality);
+    EnableSlider(VowelCore, hasVowelPeaks && validVowelHeights);
+    EnableSlider(VowelSheen, hasVowelPeaks && validVowelHeights);
 
-    const double breath = Number(baseline_, "fricative");
-    sliders_[Breath]->Enable(breath >= 0 && breath <= 1);
     const double pitch = Number(baseline_, "f0");
     const bool validPitch = pitch * Semitones(-4) > 0 && std::isfinite(pitch * Semitones(4));
     const auto* match = Member(baseline_, "matchVoiceF0");
     const bool matchValid = !match || match->is_boolean();
-    matchPitch_->SetValue(match && *match == true);
-    matchPitch_->Enable(validPitch && matchValid);
-    sliders_[Pitch]->Enable(matchPitch_->IsThisEnabled() && matchPitch_->GetValue());
-    const double intonation = Number(baseline_, "intonationScale", 1.0);
-    sliders_[Intonation]->Enable(std::isfinite(intonation) && intonation >= 0);
+    if (matchPitch_) {
+        matchPitch_->SetValue(match && *match == true);
+        matchPitch_->Enable(validPitch && matchValid);
+        EnableSlider(Pitch, matchPitch_->IsThisEnabled() && matchPitch_->GetValue());
+    }
 
     UpdateConsonantSliders();
 
     wxString unavailable;
-    for (std::size_t i = 0; i < sliders_.size(); ++i) {
-        if (!(i == Pitch ? matchPitch_->IsThisEnabled() : sliders_[i]->IsThisEnabled())) {
+    for (const auto& entry : entries_) {
+        const auto* control = entry.widget == sliders_[Pitch] ? static_cast<wxWindow*>(matchPitch_) : entry.widget;
+        if (!control->IsThisEnabled()) {
             if (!unavailable.empty()) unavailable += wxS("、");
-            unavailable += sliders_[i]->GetName();
+            unavailable += entry.widget->GetName();
         }
     }
     wxString status;
     if (!unavailable.empty())
         status = wxS("設定値がないか範囲外の項目　") + unavailable;
-    if (sliders_[Resonance]->IsThisEnabled() && resonanceLimit_ < Semitones(2)) {
+    if (sliders_[Resonance] && sliders_[Resonance]->IsThisEnabled() && resonanceLimit_ < Semitones(2)) {
         if (!status.empty()) status += "\n";
         status += wxS("響きの高さは、元の周波数に応じて上方向の範囲が制限されています。");
     }
@@ -478,39 +480,71 @@ void AbstractEditor::BeginEditing(bool reloadGraph)
 
 AbstractEditor::Settings AbstractEditor::ReadSettings() const
 {
-    Settings settings{};
-    for (std::size_t i = 0; i < sliders_.size(); ++i)
-        settings[i] = sliders_[i]->GetValue();
-    settings[ControlCount] = matchPitch_->GetValue();
+    Settings settings;
+    settings.reserve(entries_.size() + 1);
+    for (const auto& entry : entries_) settings.push_back(entry.widget->GetValue());
+    settings.push_back(matchPitch_ && matchPitch_->GetValue());
     return settings;
 }
 
 void AbstractEditor::RestoreSettings(const Settings& settings)
 {
-    for (std::size_t i = 0; i < sliders_.size(); ++i)
-        sliders_[i]->SetValue(settings[i]);
-    const bool match = settings[ControlCount] != 0;
-    matchPitch_->SetValue(match);
-    sliders_[Pitch]->Enable(match && matchPitch_->IsThisEnabled());
+    for (std::size_t i = 0; i < entries_.size(); ++i)
+        entries_[i].widget->SetValue(settings[i]);
+    if (matchPitch_) {
+        const bool match = settings.back() != 0;
+        matchPitch_->SetValue(match);
+        EnableSlider(Pitch, match && matchPitch_->IsThisEnabled());
+    }
 }
 
 void AbstractEditor::ChangeSettings(const void* group)
 {
-    if (history_.Record(ReadSettings(), group)) Apply();
+    if (history_.Record(ReadSettings(), group)) {
+        deferredHistory_.reset();
+        Apply();
+    }
 }
 
-bool AbstractEditor::Undo()
+bool AbstractEditor::StepHistory(bool redo)
 {
-    Settings settings{};
-    if (!history_.Undo(settings)) return false;
+    Settings settings;
+    if (!(redo ? history_.Redo(settings) : history_.Undo(settings))) return false;
     RestoreSettings(settings);
     Apply();
     return true;
 }
 
+void AbstractEditor::ReloadAfterDocumentHistory()
+{
+    // If undo crossed the start of the draft, redo can return to that voice later.
+    auto deferred = std::move(deferredHistory_);
+    if (history_.CanRedo())
+        deferred = DeferredHistory{baseline_, std::move(history_)};
+
+    BeginEditing();
+    if (deferred && deferred->baseline == baseline_)
+        history_ = std::move(deferred->history);
+    else
+        deferredHistory_ = std::move(deferred);
+}
+
 bool AbstractEditor::ConfirmDraft(bool allowDiscard)
 {
     if (!HasDraft()) return true;
+    if (!formulaError_.empty()) {
+        const auto error = wxString::FromUTF8(formulaError_);
+        if (!allowDiscard) {
+            wxMessageBox(error, wxS("調整を確定できません"), wxOK | wxICON_WARNING, this);
+            return false;
+        }
+        wxMessageDialog dialog(this, error + wxS("\n\n下書きを破棄して移動しますか？"),
+                               wxS("調整を確定できません"), wxOK | wxCANCEL | wxCANCEL_DEFAULT | wxICON_WARNING);
+        dialog.SetOKCancelLabels(wxS("破棄"), wxS("キャンセル"));
+        if (dialog.ShowModal() != wxID_OK) return false;
+        BeginEditing();
+        return true;
+    }
 
     const long choices = allowDiscard ? wxYES_NO | wxCANCEL | wxCANCEL_DEFAULT
                                       : wxOK | wxCANCEL | wxCANCEL_DEFAULT;
@@ -529,9 +563,26 @@ bool AbstractEditor::ConfirmDraft(bool allowDiscard)
     return true;
 }
 
+void AbstractEditor::EnableSlider(Control control, bool enabled)
+{
+    if (auto* slider = sliders_[control]) slider->Enable(enabled);
+}
+
 double AbstractEditor::Position(Control control) const
 {
-    return sliders_[control]->IsThisEnabled() ? sliders_[control]->GetValue() / 100. : 0;
+    const auto* slider = sliders_[control];
+    if (!slider || !slider->IsThisEnabled()) return 0;
+    const auto entry = std::find_if(entries_.begin(), entries_.end(),
+        [slider](const Slider& item) { return item.widget == slider; });
+    return entry->definition->SliderValue(slider->GetValue());
+}
+
+void AbstractEditor::ShowFormulaError()
+{
+    formulaNotice_->SetLabel(formulaError_.empty() ? wxString{} : wxS("式のエラー　") + wxString::FromUTF8(formulaError_));
+    formulaNotice_->Show(!formulaError_.empty());
+    if (!formulaError_.empty()) formulaNotice_->Wrap(std::max(FromDIP(240), GetClientSize().x - FromDIP(24)));
+    Layout();
 }
 
 void AbstractEditor::ApplyVowels(Json& adjusted) const
@@ -540,10 +591,9 @@ void AbstractEditor::ApplyVowels(Json& adjusted) const
     const double brightness = Position(Brightness);
     const double core = Position(VowelCore);
     const double sheen = Position(VowelSheen);
-    const double shape = Position(ResonanceShape);
     const double nasalMix = 0.20 * Position(Nasality);
     const std::array<double, 2> contrast = {Position(VowelContrast1), Position(VowelContrast2)};
-    if (resonance == 0 && brightness == 0 && core == 0 && sheen == 0 && shape == 0 &&
+    if (resonance == 0 && brightness == 0 && core == 0 && sheen == 0 &&
         nasalMix == 0 && contrast[0] == 0 && contrast[1] == 0) return;
 
     const auto& baseline = baseline_.at("formants");
@@ -580,11 +630,12 @@ void AbstractEditor::ApplyVowels(Json& adjusted) const
         auto bank = formants.find(key);
         if (bank == formants.end() || !bank->is_array()) continue;
         const auto& source = baseline.at(key);
-        const double widthRatio = bankIndex < mouthCount ? ratio * std::exp2(-0.35 * shape) : ratio;
         for (std::size_t i = 0; i < bank->size(); ++i) {
             auto& peak = (*bank)[i];
-            if (ratio != 1) peak["frequency"] = Number(peak, "frequency") * ratio;
-            if (widthRatio != 1) peak["width"] = Number(peak, "width") * widthRatio;
+            if (ratio != 1) {
+                peak["frequency"] = Number(peak, "frequency") * ratio;
+                peak["width"] = Number(peak, "width") * ratio;
+            }
             const double frequency = Number(source[i], "frequency");
             const double baseHeight = Number(peak, "intencity");
             const double brightnessWeight = frequency > 1500 ? std::min(std::log2(frequency / 1500) / 2, 1.) : 0;
@@ -614,13 +665,12 @@ void AbstractEditor::UpdateConsonantSliders()
         ++volumeTracks;
         validVolumes &= CanScaleVolumes(volumes, 5);
     }
-    sliders_[Sibilance]->Enable(volumeTracks > 0 && validVolumes);
-    sliders_[SibilanceBalance]->Enable(volumeTracks == 2 && validVolumes);
-    sliders_[ShiRoundness]->Enable(CanRoundShi(ConsonantTrack(consonants, "sh", "vowelVetors")));
-    sliders_[HBreath]->Enable(CanScaleVolumes(ConsonantTrack(consonants, "h", "volumes"), 4));
-    sliders_[VoicedNoise]->Enable(std::any_of(std::begin(voicedObstruents), std::end(voicedObstruents),
+    EnableSlider(Sibilance, volumeTracks > 0 && validVolumes);
+    EnableSlider(SibilanceBalance, volumeTracks == 2 && validVolumes);
+    EnableSlider(ShiRoundness, CanRoundShi(ConsonantTrack(consonants, "sh", "vowelVetors")));
+    EnableSlider(VoicedNoise, std::any_of(std::begin(voicedObstruents), std::end(voicedObstruents),
         [&](const char* key) { return CanAdjustNoise(ConsonantTrack(consonants, key, "fricatives")); }));
-    sliders_[FricativeAttack]->Enable(std::any_of(std::begin(fricatives), std::end(fricatives),
+    EnableSlider(FricativeAttack, std::any_of(std::begin(fricatives), std::end(fricatives),
         [&](const char* key) { return FindAttack(ConsonantTrack(consonants, key, "volumes")).has_value(); }));
 }
 
@@ -629,10 +679,9 @@ void AbstractEditor::ApplyConsonants(Json& adjusted) const
     const double common = 3 * Position(Sibilance);
     const double balance = 2 * Position(SibilanceBalance);
     const double roundness = 0.30 * Position(ShiRoundness);
-    const double hBreath = 4 * Position(HBreath);
     const double noise = 4 * Position(VoicedNoise);
     const double attack = Position(FricativeAttack);
-    if (common == 0 && balance == 0 && roundness == 0 && hBreath == 0 && noise == 0 && attack == 0) return;
+    if (common == 0 && balance == 0 && roundness == 0 && noise == 0 && attack == 0) return;
 
     auto& consonants = adjusted.at("consonants");
     const auto& source = baseline_.at("consonants");
@@ -647,8 +696,6 @@ void AbstractEditor::ApplyConsonants(Json& adjusted) const
         if (decibels != 0 && ConsonantTrack(source, sibilants[i], "volumes"))
             ScaleVolumes(consonants.at(sibilants[i]).at("volumes"), decibels);
     }
-    if (hBreath != 0)
-        ScaleVolumes(consonants.at("h").at("volumes"), hBreath);
 
     if (roundness != 0) {
         constexpr std::array<double, 3> mouthA = {1, 0, 0};
@@ -678,26 +725,26 @@ void AbstractEditor::Apply()
     Json adjusted = baseline_;
     ApplyVowels(adjusted);
     ApplyConsonants(adjusted);
-    const double breath = Position(Breath);
-    if (breath != 0) {
-        const double base = Number(baseline_, "fricative");
-        adjusted["fricative"] = breath < 0 ? base * (1 + 0.7 * breath) : base + 0.35 * breath * (1 - base);
-    }
     const auto* match = Member(baseline_, "matchVoiceF0");
-    if (matchPitch_->IsThisEnabled() && matchPitch_->GetValue() != (match && *match == true))
+    if (matchPitch_ && matchPitch_->IsThisEnabled() && matchPitch_->GetValue() != (match && *match == true))
         adjusted["matchVoiceF0"] = matchPitch_->GetValue();
     const double pitch = Position(Pitch);
     if (pitch != 0)
         adjusted["f0"] = Number(baseline_, "f0") * Semitones(4 * pitch);
-    const double intonation = Position(Intonation);
-    if (intonation != 0) {
-        const double base = Number(baseline_, "intonationScale", 1.0);
-        adjusted["intonationScale"] = intonation < 0 ? base * (1 + intonation) : base + 0.8 * intonation;
+    std::vector<std::pair<const AbstractControl*, double>> active;
+    for (const auto& entry : entries_) {
+        if (entry.definition->formula && entry.widget->IsThisEnabled() && entry.widget->GetValue() != 0)
+            active.emplace_back(entry.definition, entry.definition->SliderValue(entry.widget->GetValue()));
+    }
+    auto error = ApplyControlFormulas(baseline_, adjusted, active);
+    if (error != formulaError_) {
+        formulaError_ = std::move(error);
+        ShowFormulaError();
     }
     if (adjusted != draft_) {
         draft_ = std::move(adjusted);
         graph_->RefreshValues();
     }
     reset_->Enable(HasDraft());
-    confirm_->Enable(HasDraft());
+    confirm_->Enable(HasDraft() && formulaError_.empty());
 }

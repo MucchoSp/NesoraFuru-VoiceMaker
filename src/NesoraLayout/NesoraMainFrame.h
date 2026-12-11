@@ -15,7 +15,8 @@ public:
     ~NesoraFuruMainFrame() override;
 
 private:
-    void Undo();
+    void StepHistory(bool redo);
+    void OnShortcut(wxKeyEvent& event);
     void OnOpen(wxCommandEvent& event);
     void Preview(const nlohmann::ordered_json& voice);
     void StopPreview();

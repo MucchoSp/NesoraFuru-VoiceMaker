@@ -6,6 +6,7 @@
 #include "VoiceEditor.h"
 #include "../VoiceDocument.h"
 
+#include <wx/anybutton.h>
 #include <wx/dirdlg.h>
 #include <wx/file.h>
 #include <wx/filename.h>
@@ -29,16 +30,13 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     auto* menus = new wxMenuBar;
     menus->Append(file, wxS("ファイル(&F)"));
     auto* edit = new wxMenu;
-    edit->Append(wxID_UNDO, wxS("元に戻す	Ctrl+Z"));
+    edit->Append(wxID_UNDO, wxS("元に戻す\tCtrl+Z"));
+    edit->Append(wxID_REDO, wxS("やり直す\tCtrl+Y"));
     menus->Append(edit, wxS("編集(&E)"));
     SetMenuBar(menus);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { Undo(); }, wxID_UNDO);
-    Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
-        if (event.GetKeyCode() == 'Z' && event.GetModifiers() == wxMOD_CONTROL)
-            Undo();
-        else
-            event.Skip();
-    });
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { StepHistory(false); }, wxID_UNDO);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { StepHistory(true); }, wxID_REDO);
+    Bind(wxEVT_CHAR_HOOK, &NesoraFuruMainFrame::OnShortcut, this);
     file->Enable(wxID_SAVE, false);
     file->Enable(wxID_SAVEAS, false);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
@@ -71,10 +69,11 @@ NesoraFuruMainFrame::NesoraFuruMainFrame()
     aquesInput_ = new wxCheckBox(preview->GetStaticBox(), wxID_ANY, wxS("AquesTalk 記法"));
     preview->Add(aquesInput_, 0, wxLEFT | wxTOP, FromDIP(6));
     previewText_ = new wxTextCtrl(preview->GetStaticBox(), wxID_ANY, wxS("こんにちは。音諳です。"),
-                                  wxDefaultPosition, FromDIP(wxSize(-1, 58)), wxTE_MULTILINE);
+                                  wxDefaultPosition, FromDIP(wxSize(-1, 58)), wxTE_MULTILINE | wxTE_RICH2);
     previewText_->SetName(wxS("試聴する文章"));
     row->Add(previewText_, 1, wxEXPAND | wxRIGHT, FromDIP(8));
     previewButton_ = new wxButton(preview->GetStaticBox(), wxID_ANY, wxS("読み上げ"));
+    previewButton_->SetToolTip(wxS("入力欄の外ではスペースキーでも試聴できます。"));
     row->Add(previewButton_, 0, wxALIGN_CENTER_VERTICAL);
     preview->Add(row, 1, wxEXPAND | wxALL, FromDIP(6));
     layout->Add(preview, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
@@ -168,13 +167,41 @@ void NesoraFuruMainFrame::DisplayVoice(const VoiceDocument& voice)
     heading_->GetParent()->Layout();
 }
 
-void NesoraFuruMainFrame::Undo()
+void NesoraFuruMainFrame::OnShortcut(wxKeyEvent& event)
 {
-    if (previewText_->HasFocus()) {
-        if (previewText_->CanUndo()) previewText_->Undo();
+    const int key = event.GetKeyCode();
+    const int modifiers = event.GetModifiers();
+    if (key == 'Z' && modifiers == wxMOD_CONTROL) {
+        StepHistory(false);
         return;
     }
-    if (!directory_.empty() && editor_->Undo() && tabs_->GetCurrentPage() != editor_)
+    if ((key == 'Y' && modifiers == wxMOD_CONTROL) ||
+        (key == 'Z' && modifiers == (wxMOD_CONTROL | wxMOD_SHIFT))) {
+        StepHistory(true);
+        return;
+    }
+    if (key == WXK_SPACE && modifiers == wxMOD_NONE && previewButton_->IsEnabled()) {
+        auto* focus = wxWindow::FindFocus();
+        const auto* text = dynamic_cast<wxTextEntryBase*>(focus);
+        // Keep Space available for typing and for keyboard activation of other controls.
+        if (!(text && text->IsEditable()) &&
+            (focus == previewButton_ || !(dynamic_cast<wxAnyButton*>(focus) || dynamic_cast<wxCheckBox*>(focus) ||
+                                          dynamic_cast<wxRadioButton*>(focus) || dynamic_cast<wxChoice*>(focus)))) {
+            if (!event.IsAutoRepeat()) Preview(editor_->PreviewVoice());
+            return;
+        }
+    }
+    event.Skip();
+}
+
+void NesoraFuruMainFrame::StepHistory(bool redo)
+{
+    if (previewText_->HasFocus()) {
+        if (redo && previewText_->CanRedo()) previewText_->Redo();
+        if (!redo && previewText_->CanUndo()) previewText_->Undo();
+        return;
+    }
+    if (!directory_.empty() && editor_->StepHistory(redo) && tabs_->GetCurrentPage() != editor_)
         DisplayVoice(DescribeVoice(data_, std::filesystem::u8path(directory_.utf8_string())));
 }
 

@@ -20,7 +20,7 @@ public:
     bool ConfirmDraft();
     bool HasDraft() const;
     const Json& PreviewVoice() const;
-    bool Undo();
+    bool StepHistory(bool redo);
 
 private:
     void RecordEdit(const void* group = nullptr);

@@ -2,8 +2,10 @@
 #pragma once
 
 #include "EditHistory.h"
+#include "../AbstractControl.h"
 #include <array>
 #include <functional>
+#include <optional>
 #include <nlohmann/json.hpp>
 #include <wx/scrolwin.h>
 #include <wx/wx.h>
@@ -16,24 +18,25 @@ public:
     AbstractEditor(wxWindow* parent, Json& data, std::function<void()> changed,
                    std::function<void(const Json&)> preview);
     void BeginEditing(bool reloadGraph = false);
-    bool HasDraft() const { return draft_ != baseline_; }
+    bool HasDraft() const { return draft_ != baseline_ || !formulaError_.empty(); }
     const Json& Draft() const { return draft_; }
     bool ConfirmDraft(bool allowDiscard = false);
-    bool Undo();
+    bool StepHistory(bool redo);
+    void ReloadAfterDocumentHistory();
 
 private:
     enum Control {
-        Resonance, Brightness, Breath, Pitch, Intonation, Sibilance,
-        VowelContrast1, VowelContrast2, Nasality, VowelCore, VowelSheen,
-        SibilanceBalance, ResonanceShape, ShiRoundness, HBreath, VoicedNoise, FricativeAttack,
+        Resonance, Brightness, Pitch, Sibilance, VowelContrast1, VowelContrast2, Nasality,
+        VowelCore, VowelSheen, SibilanceBalance, ShiRoundness, VoicedNoise, FricativeAttack,
         ControlCount
     };
+    void EnableSlider(Control control, bool enabled);
     double Position(Control control) const;
     void ApplyVowels(Json& adjusted) const;
     void UpdateConsonantSliders();
     void ApplyConsonants(Json& adjusted) const;
 
-    using Settings = std::array<int, ControlCount + 1>;
+    using Settings = std::vector<int>;
     Settings ReadSettings() const;
     void RestoreSettings(const Settings& settings);
     void ChangeSettings(const void* group = nullptr);
@@ -43,10 +46,18 @@ private:
     Json baseline_;
     Json draft_;
     EditHistory<Settings> history_;
+    struct DeferredHistory { Json baseline; EditHistory<Settings> history; };
+    std::optional<DeferredHistory> deferredHistory_;
     std::function<void()> changed_;
     std::array<wxSlider*, ControlCount> sliders_{};
+    struct Slider { const AbstractControl* definition; wxSlider* widget; };
+    std::vector<AbstractControl> definitions_;
+    std::vector<Slider> entries_;
+    std::string formulaError_;
+    void ShowFormulaError();
+    wxStaticText* formulaNotice_;
     wxScrolledWindow* controls_;
-    wxCheckBox* matchPitch_;
+    wxCheckBox* matchPitch_ = nullptr;
     wxButton* reset_;
     wxButton* confirm_;
     CurveEditor* graph_;

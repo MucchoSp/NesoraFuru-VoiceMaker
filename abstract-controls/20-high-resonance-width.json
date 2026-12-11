@@ -1,0 +1,25 @@
+{
+  "id": "upper-formant-width",
+  "section": "追加の調整",
+  "label": "高い響きの広がり",
+  "tooltip": "高い帯域のフォルマントほど、幅を広げたり狭めたりします。",
+  "lowLabel": "狭い",
+  "highLabel": "広い",
+  "target": {
+    "type": "formant",
+    "banks": [
+      "A",
+      "a",
+      "i",
+      "u"
+    ],
+    "field": "width"
+  },
+  "range": [
+    -1,
+    1
+  ],
+  "neutral": 0,
+  "mode": "multiply",
+  "expression": "pow(2, 0.3 * x * clamp(log2(frequency / 2500), 0, 1))"
+}

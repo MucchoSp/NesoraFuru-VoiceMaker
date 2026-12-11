@@ -165,26 +165,30 @@ const VoiceEditor::Json& VoiceEditor::PreviewVoice() const
     return HasDraft() ? abstract_->Draft() : data_;
 }
 
-bool VoiceEditor::Undo()
+bool VoiceEditor::StepHistory(bool redo)
 {
     CommitCells();
-    if (abstract_->IsShown() && abstract_->Undo()) return true;
+    if (abstract_->IsShown()) {
+        if (abstract_->StepHistory(redo)) return true;
+        if (redo && abstract_->HasDraft()) return false;
+    }
     for (const auto& field : fields_) {
         double value;
-        if (field.input->HasFocus() && field.numeric && !Number(field, value)) {
+        if (!redo && field.input->HasFocus() && field.numeric && !Number(field, value)) {
             ReloadBasicFields();
             history_.EndGroup();
             return true;
         }
     }
-    if (!history_.Undo(data_)) return false;
+    if (!(redo ? history_.Redo(data_) : history_.Undo(data_))) return false;
 
     ReloadBasicFields();
     for (const auto& field : fields_)
         if (field.input->HasFocus()) field.input->SetInsertionPointEnd();
     formants_->RefreshValues();
     consonants_->RefreshValues();
-    abstract_->BeginEditing();
+    if (abstract_->IsShown()) abstract_->ReloadAfterDocumentHistory();
+    else abstract_->BeginEditing();
     changed_();
     return true;
 }

@@ -1,0 +1,269 @@
+[
+  {
+    "id": "resonance",
+    "section": "声全体",
+    "label": "響きの高さ",
+    "tooltip": "声の音程を保ちながら、響く周波数を全体で上下させます。",
+    "lowLabel": "低い",
+    "highLabel": "高い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "resonance"
+  },
+  {
+    "id": "brightness",
+    "section": "声全体",
+    "label": "明るさ",
+    "tooltip": "高い帯域の響きを広く強めたり、弱めたりします。",
+    "lowLabel": "落ち着いた",
+    "highLabel": "明るい",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "brightness"
+  },
+  {
+    "id": "breath",
+    "section": "声全体",
+    "label": "息の混ざり",
+    "tooltip": "母音と「ん」で、声に混ざる息の量を変えます。",
+    "lowLabel": "澄んだ",
+    "highLabel": "息まじり",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "voice",
+      "field": "fricative"
+    },
+    "mode": "add",
+    "expression": "0.7 * min(x, 0) * base + 0.35 * max(x, 0) * (1 - base)"
+  },
+  {
+    "id": "pitch",
+    "section": "声全体",
+    "label": "声の高さ",
+    "tooltip": "平均音程を半音単位で上下させます。下のチェックを入れると動かせます。",
+    "lowLabel": "低い",
+    "highLabel": "高い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "pitch"
+  },
+  {
+    "id": "intonation",
+    "section": "声全体",
+    "label": "抑揚",
+    "tooltip": "文章の平均音程を保ちながら、音程の上がり下がりを伸び縮みさせます。",
+    "lowLabel": "平ら",
+    "highLabel": "起伏が大きい",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "voice",
+      "field": "intonationScale"
+    },
+    "mode": "add",
+    "expression": "min(x, 0) * base + 0.8 * max(x, 0)"
+  },
+  {
+    "id": "vowel-core",
+    "section": "母音の響き",
+    "label": "母音の芯",
+    "tooltip": "母音の中域（3.4 kHz付近）の響きを調整します。「えー」「あー」で比べられます。",
+    "lowLabel": "控えめ",
+    "highLabel": "くっきり",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "vowel-core"
+  },
+  {
+    "id": "vowel-sheen",
+    "section": "母音の響き",
+    "label": "高域の艶",
+    "tooltip": "母音の高域（8 kHz付近）の響きを調整します。「母音の芯」と組み合わせられます。",
+    "lowLabel": "控えめ",
+    "highLabel": "艶やか",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "vowel-sheen"
+  },
+  {
+    "id": "resonance-shape",
+    "section": "母音の響き",
+    "label": "響きの輪郭",
+    "tooltip": "母音の共鳴の幅をまとめて広げたり狭めたりします。「あー」「えー」で比べられます。",
+    "lowLabel": "丸い",
+    "highLabel": "尖った",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "width"
+    },
+    "mode": "multiply",
+    "expression": "exp2(-0.35 * x)"
+  },
+  {
+    "id": "vowel-contrast1",
+    "section": "母音の響き",
+    "label": "母音の描き分け（低い山）",
+    "tooltip": "母音ごとに違う一番低い共鳴の位置を、互いに近づけたり離したりします。",
+    "lowLabel": "近づける",
+    "highLabel": "差を広げる",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "vowel-contrast1"
+  },
+  {
+    "id": "vowel-contrast2",
+    "section": "母音の響き",
+    "label": "母音の描き分け（次の山）",
+    "tooltip": "母音ごとに違う二番目の共鳴の位置を、互いに近づけたり離したりします。",
+    "lowLabel": "近づける",
+    "highLabel": "差を広げる",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "vowel-contrast2"
+  },
+  {
+    "id": "nasality",
+    "section": "母音の響き",
+    "label": "鼻に抜ける響き",
+    "tooltip": "母音の響きを「ん」に使う響きに少し近づけます。「あー」と「んー」で比べられます。",
+    "lowLabel": "元の響き",
+    "highLabel": "鼻に抜ける",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "operation": "nasality"
+  },
+  {
+    "id": "sibilance",
+    "section": "子音",
+    "label": "サ行の強さ",
+    "tooltip": "「さ」と「し」の系列をまとめて強めたり、弱めたりします。",
+    "lowLabel": "控えめ",
+    "highLabel": "くっきり",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "sibilance"
+  },
+  {
+    "id": "sibilance-balance",
+    "section": "子音",
+    "label": "「さ」と「し」のバランス",
+    "tooltip": "サ行の中で「さ」の系列と「し」の系列の強さを振り分けます。「笹」「獅子」で比べられます。",
+    "lowLabel": "「し」寄り",
+    "highLabel": "「さ」寄り",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "sibilance-balance"
+  },
+  {
+    "id": "shi-roundness",
+    "section": "子音",
+    "label": "「し」の丸み",
+    "tooltip": "「し」の摩擦音の響きを「あ」側へ少し寄せます。「差し」「寿司」で比べられます。",
+    "lowLabel": "元の響き",
+    "highLabel": "丸い",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "operation": "shi-roundness"
+  },
+  {
+    "id": "h-breath",
+    "section": "子音",
+    "label": "ハ行の息の強さ",
+    "tooltip": "「は」など、hで発音する子音の息の強さを調整します。「はー」「あー」で比べられます。",
+    "lowLabel": "控えめ",
+    "highLabel": "強い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "consonant",
+      "phonemes": [
+        "h"
+      ],
+      "track": "volumes"
+    },
+    "mode": "multiply",
+    "expression": "pow(10, 4 * x / 20)"
+  },
+  {
+    "id": "voiced-noise",
+    "section": "子音",
+    "label": "濁音のざわつき",
+    "tooltip": "「が・だ・ば・じ」などの子音で、声に混ざるざわつきの量を変えます。",
+    "lowLabel": "少ない",
+    "highLabel": "多い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "voiced-noise"
+  },
+  {
+    "id": "fricative-attack",
+    "section": "子音",
+    "label": "摩擦音の入りの丸さ",
+    "tooltip": "「さ」「し」「は」の子音が立ち上がる速さを調整します。後続の点が近い場合は範囲が狭くなります。",
+    "lowLabel": "素早い",
+    "highLabel": "ゆるやか",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "fricative-attack"
+  }
+]
