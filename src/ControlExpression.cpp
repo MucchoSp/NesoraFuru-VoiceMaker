@@ -93,10 +93,11 @@ private:
 
     void Named(std::string_view name)
     {
-        static constexpr std::string_view names[] = {"x", "base", "frequency", "width", "intensity", "time", "index"};
+        static constexpr std::string_view names[] = {"x", "base", "frequency", "width", "intensity", "time", "index", "y", "f0", "q"};
+        static_assert(std::size(names) == VariableCount);
         static constexpr struct { std::string_view name; Op op; int arity; } functions[] = {
-            {"pow", Pow, 2}, {"exp2", Exp2, 1}, {"log2", Log2, 1}, {"abs", Abs, 1},
-            {"min", Min, 2}, {"max", Max, 2}, {"clamp", Clamp, 3},
+            {"pow", Pow, 2}, {"exp2", Exp2, 1}, {"log2", Log2, 1}, {"exp", Exp, 1}, {"abs", Abs, 1},
+            {"sign", Sign, 1}, {"min", Min, 2}, {"max", Max, 2}, {"clamp", Clamp, 3},
         };
 
         for (int i = 0; i < VariableCount; ++i) {
@@ -143,7 +144,9 @@ double ControlExpression::Evaluate(const Values& values) const
                 case Negate: result = -last; break;
                 case Exp2: result = std::exp2(last); break;
                 case Log2: result = std::log2(last); break;
+                case Exp: result = std::exp(last); break;
                 case Abs: result = std::abs(last); break;
+                case Sign: result = (last > 0) - (last < 0); break;
                 case Add: result = pop() + last; break;
                 case Subtract: result = pop() - last; break;
                 case Multiply: result = pop() * last; break;

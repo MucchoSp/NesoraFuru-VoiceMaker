@@ -2,23 +2,31 @@
 #pragma once
 
 #include "ControlExpression.h"
+#include "SourceParameter.h"
 #include <filesystem>
 #include <nlohmann/json.hpp>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 struct AbstractControl {
     using Json = nlohmann::ordered_json;
-    enum class Target { Formant, Consonant, Voice };
+    enum class Target { Formant, Consonant, Voice, Source };
     struct Formula {
         Target target;
         std::vector<std::string> keys;
         std::string track;
         std::string field;
+        std::vector<std::size_t> indices;
+        bool excludeStart;
+        bool excludeZero;
+        bool floorAtZero;
+        bool clampMix;
+        bool boundedFrequency;
         bool multiply;
         ControlExpression expression;
+        const SourceParameters::Parameter* source = nullptr;
+        bool clampToRange = false;
     };
 
     static std::vector<AbstractControl> Load(const std::filesystem::path& directory,
@@ -28,7 +36,9 @@ struct AbstractControl {
 
     std::string label, id, tooltip, low, high, section, operation;
     double minimum, maximum, neutral;
-    std::optional<Formula> formula;
+    bool parameterOnly = false;
+    std::string input;
+    std::vector<Formula> effects;
 };
 
 // All contributions are evaluated against the same baseline. The adjusted document

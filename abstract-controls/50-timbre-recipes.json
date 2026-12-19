@@ -1,0 +1,175 @@
+[
+  {
+    "id": "m02-soft-color",
+    "section": "音色の組み合わせ",
+    "label": "母音の柔らかさ",
+    "tooltip": "4.8 kHz付近の響きを抑えて母音の耳当たりを調整します。",
+    "lowLabel": "元の響き",
+    "highLabel": "やわらかい",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "intensity"
+    },
+    "mode": "multiply",
+    "expression": "1 - 0.045 * x * exp(-0.5 * pow(log2(frequency / (4800)) / 0.8, 2))"
+  },
+  {
+    "id": "m05-whisper-mix",
+    "section": "音色の組み合わせ",
+    "label": "ひそひそ声の混ざり",
+    "tooltip": "母音と「ん」の雑音成分を増やし、右端で雑音だけに近づけます。",
+    "lowLabel": "元の声",
+    "highLabel": "息が多い",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "voice",
+      "field": "fricative",
+      "clampMix": true
+    },
+    "mode": "add",
+    "expression": "x * (1 - base)"
+  },
+  {
+    "id": "m13-warm-body",
+    "section": "音色の組み合わせ",
+    "label": "低域の厚み",
+    "tooltip": "900 Hz付近の響きを足して、声の低い帯域に厚みを出します。",
+    "lowLabel": "元の響き",
+    "highLabel": "厚い",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "intensity",
+      "excludeZero": true,
+      "floorAtZero": true
+    },
+    "mode": "add",
+    "expression": "0.018 * x * exp(-0.5 * pow(log2(frequency / (900)) / 0.85, 2))"
+  },
+  {
+    "id": "m13-rounded-top",
+    "section": "音色の組み合わせ",
+    "label": "上の響きの角を取る",
+    "tooltip": "6.8 kHz付近の響きを抑えます。「低域の厚み」と組み合わせられます。",
+    "lowLabel": "元の響き",
+    "highLabel": "丸い",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "intensity",
+      "excludeZero": true,
+      "floorAtZero": true
+    },
+    "mode": "add",
+    "expression": "-0.022 * x * exp(-0.5 * pow(log2(frequency / (6800)) / 0.55, 2))"
+  },
+  {
+    "id": "m17-smile-position",
+    "section": "音色の組み合わせ",
+    "label": "微笑んだような響きの位置",
+    "tooltip": "母音の第2の山を少し上げます。「い・え」側でより大きく効きます。",
+    "lowLabel": "元の響き",
+    "highLabel": "高め",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "i",
+            "a"
+          ],
+          "field": "frequency",
+          "indices": [
+            1
+          ],
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "exp2(0.9 * x / 12)"
+      },
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "u",
+            "A"
+          ],
+          "field": "frequency",
+          "indices": [
+            1
+          ],
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "exp2(0.25 * x / 12)"
+      }
+    ]
+  },
+  {
+    "id": "m17-smile-brightness",
+    "section": "音色の組み合わせ",
+    "label": "微笑んだような明るさ",
+    "tooltip": "4.2 kHz付近の響きを少し足します。響きの位置と組み合わせられます。",
+    "lowLabel": "元の響き",
+    "highLabel": "明るい",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "intensity",
+      "excludeZero": true,
+      "floorAtZero": true
+    },
+    "mode": "add",
+    "expression": "0.012 * x * exp(-0.5 * pow(log2(frequency / (4200)) / 0.7, 2))"
+  }
+]

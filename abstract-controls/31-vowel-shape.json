@@ -1,0 +1,332 @@
+[
+  {
+    "id": "j08-vowel-opening",
+    "section": "母音の位置と厚み",
+    "label": "口の開き癖",
+    "tooltip": "母音の最初の山を最大1.5半音上下します。「あ」と「い」で比べられます。",
+    "lowLabel": "狭い",
+    "highLabel": "広い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "frequency",
+      "indices": [
+        0
+      ],
+      "boundedFrequency": true
+    },
+    "mode": "multiply",
+    "expression": "exp2(1.5 * x / 12)"
+  },
+  {
+    "id": "j04-vowel-weight",
+    "section": "母音の位置と厚み",
+    "label": "母音の厚み",
+    "tooltip": "母音の最初の山の強さを調整します。「口の開き癖」と組み合わせられます。",
+    "lowLabel": "薄い",
+    "highLabel": "厚い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "intensity",
+      "indices": [
+        0
+      ],
+      "excludeZero": true,
+      "floorAtZero": true
+    },
+    "mode": "add",
+    "expression": "0.025 * x"
+  },
+  {
+    "id": "j07-high-resonance-position",
+    "section": "母音の位置と厚み",
+    "label": "高い響きの位置",
+    "tooltip": "2.5 kHzより上の山ほど大きく上下し、中心の移動に合わせて幅も調整します。",
+    "lowLabel": "低い",
+    "highLabel": "高い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "A",
+            "a",
+            "i",
+            "u",
+            "m",
+            "n"
+          ],
+          "field": "frequency",
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "exp2(1.5 * x * clamp(log2(frequency / 2500) / 1.5, 0, 1) / 12)"
+      },
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "A",
+            "a",
+            "i",
+            "u",
+            "m",
+            "n"
+          ],
+          "field": "width"
+        },
+        "mode": "multiply",
+        "expression": "exp2(1.5 * x * clamp(log2(frequency / 2500) / 1.5, 0, 1) / 12)"
+      }
+    ]
+  },
+  {
+    "id": "j10-front-vowel-position",
+    "section": "母音の位置と厚み",
+    "label": "前寄り・奥寄りの母音色",
+    "tooltip": "第2の山を動かします。「い・え」側でより大きく効きます。",
+    "lowLabel": "奥寄り",
+    "highLabel": "前寄り",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "i",
+            "a"
+          ],
+          "field": "frequency",
+          "indices": [
+            1
+          ],
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "exp2(1.8 * x / 12)"
+      },
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "u",
+            "A"
+          ],
+          "field": "frequency",
+          "indices": [
+            1
+          ],
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "exp2(0.63 * x / 12)"
+      }
+    ]
+  },
+  {
+    "id": "j11-rounded-ou",
+    "section": "母音の位置と厚み",
+    "label": "丸い「お・う」の色",
+    "tooltip": "「う・お」を作る山の位置と高い山の強さを調整します。「あ」にも少し効きます。",
+    "lowLabel": "元の響き",
+    "highLabel": "丸い",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "u"
+          ],
+          "field": "frequency",
+          "indices": [
+            1
+          ],
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "exp2(-1.4 * x / 12)"
+      },
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "A"
+          ],
+          "field": "frequency",
+          "indices": [
+            1
+          ],
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "exp2(-0.56 * x / 12)"
+      },
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "u"
+          ],
+          "field": "intensity"
+        },
+        "mode": "multiply",
+        "expression": "1 - 0.035 * x * clamp(index - 1, 0, 1) * exp(-0.5 * pow(log2(frequency / (5500)) / 0.85, 2))"
+      },
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "A"
+          ],
+          "field": "intensity"
+        },
+        "mode": "multiply",
+        "expression": "1 - 0.014 * x * clamp(index - 1, 0, 1) * exp(-0.5 * pow(log2(frequency / (5500)) / 0.85, 2))"
+      }
+    ]
+  },
+  {
+    "id": "j12-vowel-signature",
+    "section": "母音の位置と厚み",
+    "label": "母音ごとの署名",
+    "tooltip": "「い」の第2の山、「う」の第1の山、「あ」の第3の山に声の癖を加えます。対象はJSONで編集できます。",
+    "lowLabel": "反転",
+    "highLabel": "加える",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "i"
+          ],
+          "field": "frequency",
+          "indices": [
+            1
+          ],
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "exp2(0.8 * x / 12)"
+      },
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "u"
+          ],
+          "field": "frequency",
+          "indices": [
+            0
+          ],
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "exp2(-0.5 * x / 12)"
+      },
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "A"
+          ],
+          "field": "intensity",
+          "indices": [
+            2
+          ],
+          "excludeZero": true,
+          "floorAtZero": true
+        },
+        "mode": "add",
+        "expression": "0.015 * x"
+      }
+    ]
+  },
+  {
+    "id": "j16-vowel-spacing",
+    "section": "母音の位置と厚み",
+    "label": "母音の山の間隔",
+    "tooltip": "2.2 kHzを中心に低い山と高い山を寄せたり離したりし、幅も連動させます。",
+    "lowLabel": "寄せる",
+    "highLabel": "離す",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "A",
+            "a",
+            "i",
+            "u",
+            "m",
+            "n"
+          ],
+          "field": "frequency",
+          "boundedFrequency": true
+        },
+        "mode": "multiply",
+        "expression": "pow(frequency / 2200, 0.06 * x)"
+      },
+      {
+        "target": {
+          "type": "formant",
+          "banks": [
+            "A",
+            "a",
+            "i",
+            "u",
+            "m",
+            "n"
+          ],
+          "field": "width"
+        },
+        "mode": "multiply",
+        "expression": "pow(frequency / 2200, 0.06 * x)"
+      }
+    ]
+  }
+]

@@ -1,0 +1,148 @@
+[
+  {
+    "id": "j13-bank-A",
+    "section": "母音・鼻音の通り方",
+    "label": "「あ」の通り方",
+    "tooltip": "頂点 A の低中域を出したり抑えたりします。近い響きの母音にも補間で効きます。",
+    "lowLabel": "控えめ",
+    "highLabel": "前に出す",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A"
+      ],
+      "field": "intensity",
+      "excludeZero": true,
+      "floorAtZero": true
+    },
+    "mode": "add",
+    "expression": "2 * x / 90 * exp(-0.5 * pow(log2(frequency / (1800)) / 1.5, 2))"
+  },
+  {
+    "id": "j13-bank-i",
+    "section": "母音・鼻音の通り方",
+    "label": "「い」の通り方",
+    "tooltip": "頂点 i の低中域を出したり抑えたりします。近い響きの母音にも補間で効きます。",
+    "lowLabel": "控えめ",
+    "highLabel": "前に出す",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "i"
+      ],
+      "field": "intensity",
+      "excludeZero": true,
+      "floorAtZero": true
+    },
+    "mode": "add",
+    "expression": "2 * x / 90 * exp(-0.5 * pow(log2(frequency / (1800)) / 1.5, 2))"
+  },
+  {
+    "id": "j13-bank-u",
+    "section": "母音・鼻音の通り方",
+    "label": "「う」の通り方",
+    "tooltip": "頂点 u の低中域を出したり抑えたりします。近い響きの母音にも補間で効きます。",
+    "lowLabel": "控えめ",
+    "highLabel": "前に出す",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "u"
+      ],
+      "field": "intensity",
+      "excludeZero": true,
+      "floorAtZero": true
+    },
+    "mode": "add",
+    "expression": "2 * x / 90 * exp(-0.5 * pow(log2(frequency / (1800)) / 1.5, 2))"
+  },
+  {
+    "id": "j13-bank-a",
+    "section": "母音・鼻音の通り方",
+    "label": "「え寄り」の通り方",
+    "tooltip": "頂点 a の低中域を出したり抑えたりします。近い響きの母音にも補間で効きます。",
+    "lowLabel": "控えめ",
+    "highLabel": "前に出す",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "a"
+      ],
+      "field": "intensity",
+      "excludeZero": true,
+      "floorAtZero": true
+    },
+    "mode": "add",
+    "expression": "2 * x / 90 * exp(-0.5 * pow(log2(frequency / (1800)) / 1.5, 2))"
+  },
+  {
+    "id": "j15-nasal-low-center",
+    "section": "母音・鼻音の通り方",
+    "label": "「ん」のこもり",
+    "tooltip": "鼻音の一番低い山の位置を上下させます。「んー」で比べられます。",
+    "lowLabel": "低い",
+    "highLabel": "高い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "m",
+        "n"
+      ],
+      "field": "frequency",
+      "indices": [
+        0
+      ],
+      "boundedFrequency": true
+    },
+    "mode": "multiply",
+    "expression": "exp2(1.5 * x / 12)"
+  },
+  {
+    "id": "j15-nasal-upper-core",
+    "section": "母音・鼻音の通り方",
+    "label": "ハミングの芯",
+    "tooltip": "鼻音の第3の山以降で4.5 kHz付近の響きを調整します。",
+    "lowLabel": "控えめ",
+    "highLabel": "くっきり",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "m",
+        "n"
+      ],
+      "field": "intensity"
+    },
+    "mode": "multiply",
+    "expression": "1 + 0.06 * x * clamp(index - 1, 0, 1) * exp(-0.5 * pow(log2(frequency / (4500)) / 0.8, 2))"
+  }
+]

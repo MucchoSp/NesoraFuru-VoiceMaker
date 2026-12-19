@@ -1,0 +1,65 @@
+[
+  {
+    "id": "d11-mid-bend",
+    "section": "倍音の帯域",
+    "label": "声の芯の張り",
+    "tooltip": "設定した基本周波数で 2 kHz 付近になる倍音を中心に、最大 ±4 dB 調整します。声の高さと一緒に帯域も動きます。",
+    "lowLabel": "控えめ",
+    "highLabel": "張りがある",
+    "range": [-1, 1],
+    "neutral": 0,
+    "target": {
+      "type": "harmonics",
+      "field": "intensitys",
+      "clampToRange": true
+    },
+    "mode": "multiply",
+    "expression": "pow(10, 4 * x * clamp(min(log2(index + 1) / max(0.01, log2(2000 / f0)), log2(5000 / frequency) / log2(2.5)), 0, 1) / 20)"
+  },
+  {
+    "id": "d11-high-bend",
+    "section": "倍音の帯域",
+    "label": "高い倍音の抜け",
+    "tooltip": "設定した基本周波数で 2 ～ 5 kHz に当たる倍音から徐々に強さを変え、上の倍音は最大 ±4 dB 調整します。発話の音程に合わせて帯域も動きます。",
+    "lowLabel": "まろやか",
+    "highLabel": "よく抜ける",
+    "range": [-1, 1],
+    "neutral": 0,
+    "target": {
+      "type": "harmonics",
+      "field": "intensitys",
+      "clampToRange": true
+    },
+    "mode": "multiply",
+    "expression": "pow(10, 4 * x * clamp(log2(frequency / 2000) / log2(2.5), 0, 1) / 20)"
+  },
+  {
+    "id": "d12-notch-center",
+    "section": "倍音の帯域",
+    "label": "鼻声のくぼみの位置",
+    "tooltip": "「鼻声のくぼみの深さ」と一緒に使います。設定した基本周波数を基準に弱める倍音を選びます。中央は 1.2 kHz です。",
+    "lowLabel": "500 Hz",
+    "highLabel": "2.5 kHz",
+    "range": [500, 2500],
+    "neutral": 1200,
+    "parameterOnly": true
+  },
+  {
+    "id": "d12-notch-depth",
+    "section": "倍音の帯域",
+    "label": "鼻声のくぼみの深さ",
+    "tooltip": "選んだ位置の倍音を最大 12 dB 抑えます。音程と一緒にくぼみも動きます。「鼻に抜ける響き」と組み合わせて試せます。",
+    "lowLabel": "元の声",
+    "highLabel": "深い",
+    "range": [0, 1],
+    "neutral": 0,
+    "input": "d12-notch-center",
+    "target": {
+      "type": "harmonics",
+      "field": "intensitys",
+      "clampToRange": true
+    },
+    "mode": "multiply",
+    "expression": "pow(10, -12 * x * exp(-0.5 * pow(log2(frequency / y) / 0.3, 2)) / 20)"
+  }
+]

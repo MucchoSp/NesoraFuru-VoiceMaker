@@ -9,7 +9,7 @@
 
 namespace {
 const char* const tracks[] = {"vowelVetors", "volumes", "fricatives", "frequencys"};
-const char* const bands[] = {"frequency", "intencity", "width"};
+const char* const bands[] = {"frequency", "intensity", "width"};
 const double missing = std::numeric_limits<double>::quiet_NaN();
 wxString Format(double value) { return wxString::Format("%.9g", value); }
 }

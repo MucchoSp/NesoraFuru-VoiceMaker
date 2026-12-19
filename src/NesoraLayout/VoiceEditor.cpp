@@ -2,6 +2,7 @@
 #include "VoiceEditor.h"
 #include "AbstractEditor.h"
 #include "CurveEditor.h"
+#include "SourceEditor.h"
 #include <algorithm>
 #include <cmath>
 #include <wx/notebook.h>
@@ -93,15 +94,30 @@ VoiceEditor::VoiceEditor(wxWindow* parent, Json& data, std::function<void()> cha
         ReloadBasicFields(true);
         formants_->RefreshValues();
         consonants_->RefreshValues();
+        for (auto* source : sources_) source->Reload();
         RecordEdit();
     }, std::move(preview));
     pages->AddPage(abstract_, wxS("抽象編集"));
     pages->AddPage(basic, wxS("基本情報"));
     pages->AddPage(formants_, wxS("フォルマント"));
     pages->AddPage(consonants_, wxS("子音"));
+    auto addSource = [&](SourceEditor::Kind kind, const wxString& title) {
+        auto* source = new SourceEditor(pages, data_, kind,
+            [this](const void* group) { RecordEdit(group); }, [this] { history_.EndGroup(); });
+        sources_.push_back(source);
+        pages->AddPage(source, title);
+    };
+    addSource(SourceEditor::Kind::Harmonics, wxS("倍音"));
+    addSource(SourceEditor::Kind::Noise, wxS("雑音"));
+    addSource(SourceEditor::Kind::Phonation, wxS("発声"));
     pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING, [this, pages](wxBookCtrlEvent& event) {
         CommitCells();
         history_.EndGroup();
+        auto* source = dynamic_cast<SourceEditor*>(pages->GetCurrentPage());
+        if (source && !source->CheckInput()) {
+            event.Veto();
+            return;
+        }
         // On Windows, the native changing event may still report the old selection.
         if (pages->GetCurrentPage() == abstract_ && !abstract_->ConfirmDraft(true)) {
             event.Veto();
@@ -168,6 +184,9 @@ const VoiceEditor::Json& VoiceEditor::PreviewVoice() const
 bool VoiceEditor::StepHistory(bool redo)
 {
     CommitCells();
+    if (!redo)
+        for (auto* source : sources_)
+            if (source->RevertInvalidInput()) return true;
     if (abstract_->IsShown()) {
         if (abstract_->StepHistory(redo)) return true;
         if (redo && abstract_->HasDraft()) return false;
@@ -187,6 +206,7 @@ bool VoiceEditor::StepHistory(bool redo)
         if (field.input->HasFocus()) field.input->SetInsertionPointEnd();
     formants_->RefreshValues();
     consonants_->RefreshValues();
+    for (auto* source : sources_) source->Reload();
     if (abstract_->IsShown()) abstract_->ReloadAfterDocumentHistory();
     else abstract_->BeginEditing();
     changed_();
@@ -199,6 +219,7 @@ void VoiceEditor::Reload()
     ReloadBasicFields();
     formants_->Reload();
     consonants_->Reload();
+    for (auto* source : sources_) source->Reload(true);
     abstract_->BeginEditing(true);
 }
 
@@ -206,11 +227,14 @@ void VoiceEditor::CommitCells()
 {
     formants_->FinishEditing();
     consonants_->FinishEditing();
+    for (auto* source : sources_) source->FinishDrag();
 }
 
 bool VoiceEditor::FinishEditing()
 {
     CommitCells();
+    for (auto* source : sources_)
+        if (!source->CheckInput()) return false;
     for (const auto& f : fields_) {
         double v;
         if (f.numeric && (data_.contains(f.key) || !f.input->IsEmpty()) && !Number(f, v)) {

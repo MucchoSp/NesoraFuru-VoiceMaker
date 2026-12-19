@@ -1,0 +1,243 @@
+[
+  {
+    "id": "c05-stop-release",
+    "section": "子音の打点と滑り",
+    "label": "破裂の打点",
+    "tooltip": "カ・タ・パ行の音量カーブで、解放時の山だけを最大±4 dB調整します。",
+    "lowLabel": "控えめ",
+    "highLabel": "強い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "release-gain"
+  },
+  {
+    "id": "c06-stop-release-lead",
+    "section": "子音の打点と滑り",
+    "label": "破裂直前の立ち上がり",
+    "tooltip": "カ・タ・パ行の解放ピーク直前の幅を調整します。",
+    "lowLabel": "短い",
+    "highLabel": "長い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "release-lead"
+  },
+  {
+    "id": "c06-stop-release-tail",
+    "section": "子音の打点と滑り",
+    "label": "破裂の余韻",
+    "tooltip": "カ・タ・パ行の解放ピークから音量が落ちきるまでの幅を調整します。",
+    "lowLabel": "短い",
+    "highLabel": "長い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "release-tail"
+  },
+  {
+    "id": "c08-nasal-volume",
+    "section": "子音の打点と滑り",
+    "label": "マ行・ナ行の存在感",
+    "tooltip": "マ行とナ行の子音をまとめて最大±2 dB調整します。",
+    "lowLabel": "控えめ",
+    "highLabel": "前に出す",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "consonant",
+      "phonemes": [
+        "m",
+        "n"
+      ],
+      "track": "volumes",
+      "field": "value"
+    },
+    "mode": "multiply",
+    "expression": "pow(10, 2 * x / 20)"
+  },
+  {
+    "id": "c08-nasal-balance",
+    "section": "子音の打点と滑り",
+    "label": "マ行とナ行のバランス",
+    "tooltip": "右でマ行を強めてナ行を弱め、左で逆に調整します。",
+    "lowLabel": "ナ行寄り",
+    "highLabel": "マ行寄り",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "consonant",
+          "phonemes": [
+            "m"
+          ],
+          "track": "volumes",
+          "field": "value"
+        },
+        "mode": "multiply",
+        "expression": "pow(10, 2 * x / 20)"
+      },
+      {
+        "target": {
+          "type": "consonant",
+          "phonemes": [
+            "n"
+          ],
+          "track": "volumes",
+          "field": "value"
+        },
+        "mode": "multiply",
+        "expression": "pow(10, -2 * x / 20)"
+      }
+    ]
+  },
+  {
+    "id": "c09-tap-length",
+    "section": "子音の打点と滑り",
+    "label": "ラ行の当たりの長さ",
+    "tooltip": "ラ行の開始直後にある音量保持点までの時間を伸縮します。",
+    "lowLabel": "短い",
+    "highLabel": "長い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "operation": "tap-length"
+  },
+  {
+    "id": "c09-tap-volume",
+    "section": "子音の打点と滑り",
+    "label": "ラ行の当たりの響き",
+    "tooltip": "ラ行の開始直後にある音量保持点に、少し響きを残します。",
+    "lowLabel": "元の当たり",
+    "highLabel": "響きを残す",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "operation": "tap-volume"
+  },
+  {
+    "id": "c10-glide-y",
+    "section": "子音の打点と滑り",
+    "label": "ヤ行の滑り",
+    "tooltip": "ヤ行の途中の響きを母音の中間の響きへ近づけます。開始点の響きは保ちます。",
+    "lowLabel": "元の響き",
+    "highLabel": "中間に寄せる",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "consonant",
+          "phonemes": [
+            "y"
+          ],
+          "track": "vowelVetors",
+          "field": "x",
+          "excludeStart": true
+        },
+        "mode": "add",
+        "expression": "0.30 * x * (0.5 - base)"
+      },
+      {
+        "target": {
+          "type": "consonant",
+          "phonemes": [
+            "y"
+          ],
+          "track": "vowelVetors",
+          "field": "y",
+          "excludeStart": true
+        },
+        "mode": "add",
+        "expression": "0.30 * x * (0.5 - base)"
+      },
+      {
+        "target": {
+          "type": "consonant",
+          "phonemes": [
+            "y"
+          ],
+          "track": "vowelVetors",
+          "field": "z",
+          "excludeStart": true
+        },
+        "mode": "add",
+        "expression": "0.30 * x * (0 - base)"
+      }
+    ]
+  },
+  {
+    "id": "c10-glide-w",
+    "section": "子音の打点と滑り",
+    "label": "ワ行の滑り",
+    "tooltip": "ワ行の途中の響きを母音の中間の響きへ近づけます。開始点の響きは保ちます。",
+    "lowLabel": "元の響き",
+    "highLabel": "中間に寄せる",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "consonant",
+          "phonemes": [
+            "w"
+          ],
+          "track": "vowelVetors",
+          "field": "x",
+          "excludeStart": true
+        },
+        "mode": "add",
+        "expression": "0.30 * x * (0.5 - base)"
+      },
+      {
+        "target": {
+          "type": "consonant",
+          "phonemes": [
+            "w"
+          ],
+          "track": "vowelVetors",
+          "field": "y",
+          "excludeStart": true
+        },
+        "mode": "add",
+        "expression": "0.30 * x * (0.5 - base)"
+      },
+      {
+        "target": {
+          "type": "consonant",
+          "phonemes": [
+            "w"
+          ],
+          "track": "vowelVetors",
+          "field": "z",
+          "excludeStart": true
+        },
+        "mode": "add",
+        "expression": "0.30 * x * (0 - base)"
+      }
+    ]
+  }
+]

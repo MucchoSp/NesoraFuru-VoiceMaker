@@ -28,7 +28,7 @@ private:
     enum Control {
         Resonance, Brightness, Pitch, Sibilance, VowelContrast1, VowelContrast2, Nasality,
         VowelCore, VowelSheen, SibilanceBalance, ShiRoundness, VoicedNoise, FricativeAttack,
-        ControlCount
+        ReleaseGain, ReleaseLead, ReleaseTail, TapLength, TapVolume, ControlCount
     };
     void EnableSlider(Control control, bool enabled);
     double Position(Control control) const;
@@ -37,8 +37,13 @@ private:
     void ApplyConsonants(Json& adjusted) const;
 
     using Settings = std::vector<int>;
+    Settings InitialSettings() const;
     Settings ReadSettings() const;
     void RestoreSettings(const Settings& settings);
+    void SavePreset();
+    void OpenPreset();
+    wxString presetDirectory_;
+    wxButton* savePreset_;
     void ChangeSettings(const void* group = nullptr);
     void Apply();
 

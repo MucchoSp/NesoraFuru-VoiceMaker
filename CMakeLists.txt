@@ -18,21 +18,20 @@ add_subdirectory(lib/wxWidgets)
 add_executable(NesoraFuruVoiceMaker WIN32
     src/NesoraFuru.cpp
     src/AbstractControl.cpp
+    src/AbstractPreset.cpp
     src/ControlExpression.cpp
     src/VoiceDocument.cpp
     src/VoicePreview.cpp
     src/NesoraLayout/AbstractEditor.cpp
     src/NesoraLayout/CurveEditor.cpp
+    src/NesoraLayout/SourceEditor.cpp
     src/NesoraLayout/VoiceEditor.cpp
     src/NesoraLayout/NesoraMainFrame.cpp)
 target_include_directories(NesoraFuruVoiceMaker PRIVATE lib)
 target_compile_features(NesoraFuruVoiceMaker PRIVATE cxx_std_17)
 target_link_libraries(NesoraFuruVoiceMaker PRIVATE wx::core wx::base)
 
-set(abstract_control_dir "${CMAKE_CURRENT_SOURCE_DIR}/abstract-controls")
-set(abstract_control_files
-    "${abstract_control_dir}/00-built-in.json"
-    "${abstract_control_dir}/20-high-resonance-width.json")
+file(GLOB abstract_control_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/abstract-controls/*.json")
 set_property(TARGET NesoraFuruVoiceMaker APPEND PROPERTY LINK_DEPENDS ${abstract_control_files})
 add_custom_command(TARGET NesoraFuruVoiceMaker POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:NesoraFuruVoiceMaker>/abstract-controls"

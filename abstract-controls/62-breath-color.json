@@ -1,0 +1,83 @@
+[
+  {
+    "id": "d01-breath-ratio",
+    "section": "息の音色",
+    "label": "息と芯の比率",
+    "tooltip": "母音と「ん」の雑音と周期音の混合比を、元の比率から最大 ±6 dB 動かします。片方がゼロの声では変化しません。",
+    "lowLabel": "芯が強い",
+    "highLabel": "息が強い",
+    "range": [-1, 1],
+    "neutral": 0,
+    "target": {
+      "type": "voice",
+      "field": "fricative",
+      "clampMix": true
+    },
+    "mode": "add",
+    "expression": "base * pow(10, 6 * x / 20) / (1 - base + base * pow(10, 6 * x / 20)) - base"
+  },
+  {
+    "id": "d02-edge",
+    "section": "息の音色",
+    "label": "息の色の境目",
+    "tooltip": "「息の色」と一緒に使います。フィルターの境界付近をどのくらい強調するか決めます。中央は Q 0.707 です。",
+    "lowLabel": "なだらか",
+    "highLabel": "際立つ",
+    "range": [0.5, 1.4],
+    "neutral": 0.707,
+    "parameterOnly": true
+  },
+  {
+    "id": "d02-breath-color",
+    "section": "息の音色",
+    "label": "息の色",
+    "tooltip": "左はローパスで高い雑音を、右はハイパスで低い雑音を抑えます。子音にも効き、息の音量も変わります。「ひそひそ声の混ざり」と組み合わせられます。",
+    "lowLabel": "くぐもる",
+    "highLabel": "さらさら",
+    "range": [-1, 1],
+    "neutral": 0,
+    "input": "d02-edge",
+    "effects": [
+      {
+        "target": {
+          "type": "fricativeResponse",
+          "field": "hz",
+          "track": "lowpass",
+          "clampToRange": true
+        },
+        "mode": "add",
+        "expression": "max(0, sign(-x)) * ((1 - sign(q)) * (23999 * pow(2500 / 23999, -x) - base) + sign(q) * base * (pow(3, x) - 1))"
+      },
+      {
+        "target": {
+          "type": "fricativeResponse",
+          "field": "q",
+          "track": "lowpass",
+          "clampToRange": true
+        },
+        "mode": "add",
+        "expression": "max(0, sign(-x)) * (y - base)"
+      },
+      {
+        "target": {
+          "type": "fricativeResponse",
+          "field": "hz",
+          "track": "highPass",
+          "clampToRange": true
+        },
+        "mode": "add",
+        "expression": "max(0, sign(x)) * ((1 - sign(q)) * (20 - base) + 2380 * x * x)"
+      },
+      {
+        "target": {
+          "type": "fricativeResponse",
+          "field": "q",
+          "track": "highPass",
+          "clampToRange": true
+        },
+        "mode": "add",
+        "expression": "max(0, sign(x)) * (y - base)"
+      }
+    ]
+  }
+]

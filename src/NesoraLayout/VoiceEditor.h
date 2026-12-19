@@ -8,6 +8,7 @@
 
 class AbstractEditor;
 class CurveEditor;
+class SourceEditor;
 
 class VoiceEditor : public wxPanel {
 public:
@@ -37,4 +38,5 @@ private:
     AbstractEditor* abstract_;
     CurveEditor* formants_;
     CurveEditor* consonants_;
+    std::vector<SourceEditor*> sources_;
 };

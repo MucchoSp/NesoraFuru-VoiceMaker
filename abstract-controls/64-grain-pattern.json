@@ -1,0 +1,44 @@
+[
+  {
+    "id": "m08-irregularity",
+    "section": "音の粒の組み合わせ",
+    "label": "粒の規則性",
+    "tooltip": "「粒の強さ」と一緒に使います。1 周期おきの強弱と、不規則な音量の揺れの配分を決めます。",
+    "lowLabel": "交互",
+    "highLabel": "ランダム",
+    "range": [0, 1],
+    "neutral": 0.5,
+    "parameterOnly": true
+  },
+  {
+    "id": "m08-depth",
+    "section": "音の粒の組み合わせ",
+    "label": "粒の強さ",
+    "tooltip": "選んだ配分で粒を強めます。規則的な二重感から、不揃いな震えまでを試せます。",
+    "lowLabel": "元の声",
+    "highLabel": "強い",
+    "range": [0, 1],
+    "neutral": 0,
+    "input": "m08-irregularity",
+    "effects": [
+      {
+        "target": {
+          "type": "phonation",
+          "field": "alternation",
+          "clampToRange": true
+        },
+        "mode": "multiply",
+        "expression": "pow(10, -4 * x * (1 - y) / (20 * pow((1 - y) * (1 - y) + y * y, 0.5)))"
+      },
+      {
+        "target": {
+          "type": "phonation",
+          "field": "shimmer",
+          "clampToRange": true
+        },
+        "mode": "add",
+        "expression": "0.40 * x * y / pow((1 - y) * (1 - y) + y * y, 0.5)"
+      }
+    ]
+  }
+]

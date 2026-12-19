@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "VoiceDocument.h"
 
+#include <algorithm>
 #include <fstream>
 #include <stdexcept>
 #include <nlohmann/json.hpp>
@@ -8,6 +9,48 @@
 using Json = nlohmann::ordered_json;
 
 namespace {
+// The current synthesizer reads only the corrected names. Prefer a current
+// value if the file contains both spellings, and leave unrelated keys alone.
+void PrepareVoice(Json& data)
+{
+    for (const auto* key : {"/harmonics", "/phonation", "/fricativeResponse",
+                            "/fricativeResponse/lowpass", "/fricativeResponse/highPass"}) {
+        const Json::json_pointer path(key);
+        if (data.contains(path) && !data.at(path).is_object())
+            throw std::runtime_error(std::string(key) + " には JSON オブジェクトが必要です。");
+    }
+    auto rename = [](Json& item, const char* oldKey, const char* key) {
+        if (!item.contains(oldKey)) return;
+        if (!item.contains(key)) {
+            auto value = item.at(oldKey);
+            item[key] = std::move(value);
+        }
+        item.erase(oldKey);
+    };
+    if (data.contains("formants"))
+        for (auto& bank : data.at("formants"))
+            if (bank.is_array())
+                for (auto& point : bank) rename(point, "intencity", "intensity");
+    if (data.contains("harmonics")) {
+        auto& h = data.at("harmonics");
+        rename(h, "intencitys", "intensitys");
+        rename(h, "evenIntencity", "evenIntensity");
+        rename(h, "oddIntencity", "oddIntensity");
+        if (h.contains("intensitys")) {
+            const auto& gains = h.at("intensitys");
+            if (!gains.is_array() || !std::all_of(gains.begin(), gains.end(),
+                [](const Json& v) { return v.is_number(); }))
+                throw std::runtime_error("harmonics.intensitys には数値の配列が必要です。");
+        }
+    }
+    if (data.contains("phonation")) {
+        auto& p = data.at("phonation");
+        rename(p, "simmer", "shimmer");
+        rename(p, "creakProsobability", "creakProbability");
+        rename(p, "creakIntencity", "creakIntensity");
+    }
+}
+
 std::string TextField(const Json& data, const char* key)
 {
     const auto it = data.find(key);
@@ -37,6 +80,7 @@ VoiceDocument ReadVoiceDirectory(const std::filesystem::path& directory)
     if (!data.is_object())
         throw std::runtime_error("voice.json の最上位には JSON オブジェクトが必要です。");
 
+    PrepareVoice(data);
     return DescribeVoice(data, directory);
 }
 

@@ -1,0 +1,81 @@
+[
+  {
+    "id": "d04-fundamental-balance",
+    "section": "倍音のバランス",
+    "label": "基音と第2倍音",
+    "tooltip": "基音と第2倍音を逆方向に最大 2 dB ずつ動かします。高い倍音と雑音の設定は保ちます。",
+    "lowLabel": "第2倍音",
+    "highLabel": "基音",
+    "range": [-1, 1],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "harmonics",
+          "field": "intensitys",
+          "indices": [0],
+          "clampToRange": true
+        },
+        "mode": "multiply",
+        "expression": "pow(10, 2 * x / 20)"
+      },
+      {
+        "target": {
+          "type": "harmonics",
+          "field": "intensitys",
+          "indices": [1],
+          "clampToRange": true
+        },
+        "mode": "multiply",
+        "expression": "pow(10, -2 * x / 20)"
+      }
+    ]
+  },
+  {
+    "id": "m14-hollow-tone",
+    "section": "倍音のバランス",
+    "label": "笛のような中空感",
+    "tooltip": "右へ動かすと偶数倍音を最大 6 dB 抑え、笛のような響きに近づけます。左では基音を含む奇数倍音を抑えます。",
+    "lowLabel": "偶数寄り",
+    "highLabel": "笛のように",
+    "range": [-1, 1],
+    "neutral": 0,
+    "effects": [
+      {
+        "target": {
+          "type": "harmonics",
+          "field": "evenIntensity",
+          "clampToRange": true
+        },
+        "mode": "multiply",
+        "expression": "pow(10, -6 * max(0, x) / 20)"
+      },
+      {
+        "target": {
+          "type": "harmonics",
+          "field": "oddIntensity",
+          "clampToRange": true
+        },
+        "mode": "multiply",
+        "expression": "pow(10, -6 * max(0, -x) / 20)"
+      }
+    ]
+  },
+  {
+    "id": "d11-harmonic-slope",
+    "section": "倍音のバランス",
+    "label": "倍音の柔らかさ",
+    "tooltip": "基音から1オクターブ上がるごとに、倍音の強さを最大 1.2 dB ずつ増減します。息の成分には作用しません。",
+    "lowLabel": "くっきり",
+    "highLabel": "柔らかい",
+    "range": [-1, 1],
+    "neutral": 0,
+    "target": {
+      "type": "harmonics",
+      "field": "tilt",
+      "clampToRange": true
+    },
+    "mode": "multiply",
+    "expression": "pow(10, -1.2 * x / 20)"
+  }
+]

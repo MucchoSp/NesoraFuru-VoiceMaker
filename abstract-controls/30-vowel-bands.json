@@ -1,0 +1,134 @@
+[
+  {
+    "id": "j02-sheen-center",
+    "section": "母音の帯域",
+    "label": "艶の中心帯域",
+    "tooltip": "「上に載る艶」が効く中心を4〜12 kHzの間で選びます。",
+    "lowLabel": "4 kHz",
+    "highLabel": "12 kHz",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0.6309297535714574,
+    "parameterOnly": true
+  },
+  {
+    "id": "j02-sheen-amount",
+    "section": "母音の帯域",
+    "label": "上に載る艶",
+    "tooltip": "選んだ帯域の艶を出したり抑えたりします。「あー」で比べられます。",
+    "lowLabel": "控えめ",
+    "highLabel": "艶やか",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "input": "j02-sheen-center",
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "intensity",
+      "excludeZero": true,
+      "floorAtZero": true
+    },
+    "mode": "add",
+    "expression": "0.025 * x * exp(-0.5 * pow(log2(frequency / (4000 * pow(3, y))) / 0.4, 2))"
+  },
+  {
+    "id": "j05-scoop-center",
+    "section": "母音の帯域",
+    "label": "くぼみの中心帯域",
+    "tooltip": "「中域のくぼみ」が効く中心を約2〜5.7 kHzの間で選びます。",
+    "lowLabel": "2 kHz",
+    "highLabel": "5.7 kHz",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0.5,
+    "parameterOnly": true
+  },
+  {
+    "id": "j05-scoop-depth",
+    "section": "母音の帯域",
+    "label": "中域のくぼみ",
+    "tooltip": "選んだ帯域の山を弱めます。「えー」の中域の変化を比べられます。",
+    "lowLabel": "元の響き",
+    "highLabel": "深い",
+    "range": [
+      0,
+      1
+    ],
+    "neutral": 0,
+    "input": "j05-scoop-center",
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "intensity"
+    },
+    "mode": "multiply",
+    "expression": "1 - 0.07 * x * exp(-0.5 * pow(log2(frequency / (2000 * exp2(1.5 * y))) / 0.45, 2))"
+  },
+  {
+    "id": "j06-edge-width",
+    "section": "母音の帯域",
+    "label": "高域の耳当たり",
+    "tooltip": "3.5 kHzより上の山を細く、または広くします。高い山ほど変化します。",
+    "lowLabel": "細い",
+    "highLabel": "広い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "width"
+    },
+    "mode": "multiply",
+    "expression": "exp2(0.30 * x * clamp(log2(frequency / 3500) / 1.5, 0, 1))"
+  },
+  {
+    "id": "j06-edge-strength",
+    "section": "母音の帯域",
+    "label": "高域のきらめき",
+    "tooltip": "3.5 kHzより上の山の強さを調整します。高い山ほど変化します。",
+    "lowLabel": "控えめ",
+    "highLabel": "強い",
+    "range": [
+      -1,
+      1
+    ],
+    "neutral": 0,
+    "target": {
+      "type": "formant",
+      "banks": [
+        "A",
+        "a",
+        "i",
+        "u"
+      ],
+      "field": "intensity"
+    },
+    "mode": "multiply",
+    "expression": "1 + 0.04 * x * clamp(log2(frequency / 3500) / 1.5, 0, 1)"
+  }
+]

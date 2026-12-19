@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "AbstractEditor.h"
 #include "CurveEditor.h"
+#include "../AbstractPreset.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,12 +9,25 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <vector>
+#include <wx/file.h>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <wx/stdpaths.h>
 #include <utility>
 
 namespace {
 using Json = AbstractEditor::Json;
+const wxString presetFilter = wxS("調整プリセット (*.nesorapreset)|*.nesorapreset");
+
+void ReportPreset(wxWindow* editor, const wxString& action, const wxString& path)
+{
+    auto* frame = dynamic_cast<wxFrame*>(wxGetTopLevelParent(editor));
+    if (frame && frame->GetStatusBar())
+        frame->SetStatusText(action + wxS("　") + wxFileName(path).GetFullName());
+}
+
 // Mouth banks come first. Each maps to the nasal bank at the same index.
 constexpr const char* formantBanks[] = {"u", "i", "A", "a", "m", "n"};
 constexpr const char* nasalPartners[] = {"m", "m", "n", "n"};
@@ -21,6 +35,10 @@ constexpr auto mouthCount = std::size(nasalPartners);
 constexpr const char* sibilants[] = {"s", "sh"};
 constexpr const char* fricatives[] = {"s", "sh", "h"};
 constexpr const char* voicedObstruents[] = {"g", "d", "b", "j"};
+constexpr const char* stops[] = {"k", "t", "p"};
+// Mei uses five HTS states of at least one 5 ms frame each.
+constexpr double minPhoneDuration = 0.025;
+constexpr double samplePeriod = 1. / 48000;
 constexpr double frequencyLimit = 23999.0;
 
 const Json* Member(const Json& object, const char* key)
@@ -104,9 +122,6 @@ std::optional<Attack> FindAttack(const Json* track)
 {
     if (!track) return std::nullopt;
 
-    // Mei uses five HTS states of at least one 5 ms frame each.
-    constexpr double minPhoneDuration = 0.025;
-    constexpr double samplePeriod = 1. / 48000;
     std::vector<std::pair<double, double>> fromStart;
     double firstFromEnd = std::numeric_limits<double>::max();
     double maxVolume = 0;
@@ -153,6 +168,82 @@ void ScaleAttack(Json& track, const Attack& attack, double ratio)
             point["time"] = attack.start + fraction * adjustedDuration;
         }
     }
+}
+
+// Keep row identities while finding neighboring points in each time reference.
+struct VolumePoint {
+    double time;
+    double value;
+    std::size_t index;
+};
+
+struct VolumePoints {
+    std::vector<VolumePoint> start, end;
+};
+
+std::optional<VolumePoints> ReadVolumePoints(const Json* track)
+{
+    if (!track) return std::nullopt;
+    VolumePoints points;
+    for (std::size_t i = 0; i < track->size(); ++i) {
+        const double time = Number((*track)[i], "time");
+        const double value = Number((*track)[i], "value");
+        if (!std::isfinite(time) || !std::isfinite(value) || value < 0) return std::nullopt;
+        auto& side = time < 0 ? points.end : points.start;
+        side.push_back({time, value, i});
+    }
+    for (auto* side : {&points.start, &points.end}) {
+        std::sort(side->begin(), side->end(), [](const auto& a, const auto& b) { return a.time < b.time; });
+        if (std::adjacent_find(side->begin(), side->end(),
+                               [](const auto& a, const auto& b) { return a.time == b.time; }) != side->end())
+            return std::nullopt;
+    }
+    return points;
+}
+
+struct Release {
+    VolumePoint before, peak, after;
+    double earliest, latest;
+};
+
+std::optional<Release> FindRelease(const Json* track)
+{
+    const auto points = ReadVolumePoints(track);
+    if (!points) return std::nullopt;
+    const auto& end = points->end;
+    std::optional<Release> release;
+    for (std::size_t i = 1; i + 1 < end.size(); ++i) {
+        if (!(end[i - 1].value == 0 && end[i].value > 0 && end[i + 1].value == 0)) continue;
+        // Ambiguous templates stay available in the detailed consonant editor.
+        if (release) return std::nullopt;
+        double earliest = (points->start.empty() ? 0. : points->start.back().time) - minPhoneDuration;
+        if (i >= 2) earliest = std::max(earliest, end[i - 2].time);
+        const double latest = i + 2 < end.size() ? end[i + 2].time : 0.;
+        release = Release{end[i - 1], end[i], end[i + 1],
+                          std::min(end[i - 1].time, earliest + samplePeriod),
+                          std::max(end[i + 1].time, latest - samplePeriod)};
+    }
+    return release;
+}
+
+struct Tap {
+    VolumePoint hold;
+    double latest;
+};
+
+std::optional<Tap> FindTap(const Json* track)
+{
+    const auto points = ReadVolumePoints(track);
+    if (!points || points->start.size() < 2) return std::nullopt;
+    const auto& start = points->start;
+    const double holdValue = start[1].value;
+    if (start[0].time != 0 || start[0].value != 0 || holdValue > 0.15) return std::nullopt;
+    const auto audible = [holdValue](const VolumePoint& point) { return point.value > holdValue; };
+    if (!std::any_of(start.begin() + 2, start.end(), audible) &&
+        !std::any_of(points->end.begin(), points->end.end(), audible)) return std::nullopt;
+    double next = start.size() > 2 ? start[2].time : minPhoneDuration;
+    if (!points->end.empty()) next = std::min(next, minPhoneDuration + points->end.front().time);
+    return Tap{start[1], std::max(start[1].time, next - samplePeriod)};
 }
 
 bool OrderedFrequencies(const Json& bank)
@@ -248,7 +339,8 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
     static constexpr const char* operations[] = {
         "resonance", "brightness", "pitch", "sibilance", "vowel-contrast1", "vowel-contrast2",
         "nasality", "vowel-core", "vowel-sheen", "sibilance-balance", "shi-roundness",
-        "voiced-noise", "fricative-attack",
+        "voiced-noise", "fricative-attack", "release-gain", "release-lead", "release-tail",
+        "tap-length", "tap-volume",
     };
     static_assert(std::size(operations) == ControlCount);
     const auto executable = std::filesystem::u8path(wxStandardPaths::Get().GetExecutablePath().utf8_string());
@@ -257,7 +349,7 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
     std::map<std::string, std::pair<wxStaticBox*, wxFlexGridSizer*>> groups;
     for (const auto& rule : definitions_) {
         const auto native = std::find(std::begin(operations), std::end(operations), rule.operation);
-        if (!rule.formula && native == std::end(operations)) {
+        if (!rule.operation.empty() && native == std::end(operations)) {
             errors.push_back(rule.id + ": unknown operation " + rule.operation);
             continue;
         }
@@ -329,19 +421,26 @@ AbstractEditor::AbstractEditor(wxWindow* parent, Json& data, std::function<void(
             wxMessageBox(message, wxS("抽象編集の定義"), wxOK | wxICON_WARNING, this);
         });
     }
+    buttons->AddStretchSpacer();
+    auto* openPreset = new wxButton(this, wxID_ANY, wxS("プリセットを開く…"));
+    savePreset_ = new wxButton(this, wxID_ANY, wxS("プリセットを保存…"));
+    openPreset->SetToolTip(wxS("現在のつまみを保存した位置に置き換えます。確定前に試聴でき、Ctrl+Z で元に戻せます。"));
+    savePreset_->SetToolTip(wxS("調整を確定する前に、今のつまみの位置と平均音程の設定を別ファイルに保存します。"));
+    buttons->Add(openPreset, 0, wxLEFT, FromDIP(8));
+    buttons->Add(savePreset_, 0, wxLEFT, FromDIP(8));
+    openPreset->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OpenPreset(); });
+    savePreset_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { SavePreset(); });
     confirm_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ConfirmDraft(); });
     original->Bind(wxEVT_BUTTON, [this, preview = std::move(preview)](wxCommandEvent&) { preview(baseline_); });
     reset_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        Settings initial(entries_.size() + 1, 0);
-        initial.back() = Member(baseline_, "matchVoiceF0") && baseline_.at("matchVoiceF0") == true;
-        RestoreSettings(initial);
+        RestoreSettings(InitialSettings());
         ChangeSettings();
     });
 
     auto* layout = new wxBoxSizer(wxVERTICAL);
     layout->Add(new wxStaticText(this, wxID_ANY, wxS("調整前の位置は、両方向のつまみは中央、片方向のつまみは左端です。")),
                 0, wxEXPAND | wxALL, FromDIP(8));
-    layout->Add(buttons, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
+    layout->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
     formulaNotice_ = new wxStaticText(this, wxID_ANY, {});
     formulaNotice_->Hide();
     layout->Add(formulaNotice_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
@@ -364,7 +463,13 @@ void AbstractEditor::BeginEditing(bool reloadGraph)
         if (entry.widget == sliders_[Resonance])
             entry.widget->SetMax(entry.definition->maximum > 0 ? 100 : 0);
         entry.widget->SetValue(0);
-        if (entry.definition->formula) entry.widget->Enable(entry.definition->HasTargets(baseline_));
+        if (!entry.definition->effects.empty()) entry.widget->Enable(entry.definition->HasTargets(baseline_));
+    }
+    for (const auto& entry : entries_) {
+        if (!entry.definition->parameterOnly) continue;
+        entry.widget->Enable(std::any_of(entries_.begin(), entries_.end(), [&](const Slider& candidate) {
+            return candidate.definition->input == entry.definition->id && candidate.widget->IsThisEnabled();
+        }));
     }
 
     bool foundFormants = false;
@@ -383,7 +488,7 @@ void AbstractEditor::BeginEditing(bool reloadGraph)
                 const double width = Number(peak, "width");
                 validFrequencies &= std::isfinite(frequency) && frequency > 0;
                 validWidths &= std::isfinite(width) && width * Semitones(-2) > 0;
-                validHeights &= std::isfinite(Number(peak, "intencity") * 1.06);
+                validHeights &= std::isfinite(Number(peak, "intensity") * 1.06);
                 highest = std::max(highest, frequency);
                 widest = std::max(widest, width);
             }
@@ -417,14 +522,14 @@ void AbstractEditor::BeginEditing(bool reloadGraph)
             for (std::size_t peak = 0; peak < mouth->size(); ++peak) {
                 hasVowelPeaks = true;
                 const auto& source = (*mouth)[peak];
-                const double height = Number(source, "intencity");
+                const double height = Number(source, "intensity");
                 const double frequency = Number(source, "frequency");
                 validVowelHeights &= std::isfinite(height) && std::isfinite(frequency) && frequency > 0;
                 const double sourceWidth = Number(source, "width");
                 if (paired) {
                     const auto& target = (*nasal)[peak];
                     const double targetWidth = Number(target, "width");
-                    nasality &= std::isfinite(height) && std::isfinite(Number(target, "intencity")) &&
+                    nasality &= std::isfinite(height) && std::isfinite(Number(target, "intensity")) &&
                                 std::isfinite(sourceWidth) && sourceWidth > 0 &&
                                 std::isfinite(targetWidth) && targetWidth > 0;
                 }
@@ -471,11 +576,19 @@ void AbstractEditor::BeginEditing(bool reloadGraph)
     status_->Wrap(FromDIP(460));
     reset_->Disable();
     confirm_->Disable();
+    savePreset_->Enable();
     history_.Reset(ReadSettings());
     if (reloadGraph) graph_->Reload();
     else graph_->RefreshValues();
     controls_->Layout();
     controls_->FitInside();
+}
+
+AbstractEditor::Settings AbstractEditor::InitialSettings() const
+{
+    Settings initial(entries_.size() + 1, 0);
+    initial.back() = matchPitch_ && Member(baseline_, "matchVoiceF0") && baseline_.at("matchVoiceF0") == true;
+    return initial;
 }
 
 AbstractEditor::Settings AbstractEditor::ReadSettings() const
@@ -496,6 +609,103 @@ void AbstractEditor::RestoreSettings(const Settings& settings)
         matchPitch_->SetValue(match);
         EnableSlider(Pitch, match && matchPitch_->IsThisEnabled());
     }
+}
+
+void AbstractEditor::SavePreset()
+{
+    wxFileDialog dialog(this, wxS("調整プリセットを保存"), presetDirectory_, {}, presetFilter,
+                        wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dialog.ShowModal() != wxID_OK) return;
+    wxFileName path(dialog.GetPath());
+    if (!path.HasExt()) {
+        path.SetExt("nesorapreset");
+        if (path.FileExists() &&
+            wxMessageBox(path.GetFullPath() + wxS(" を上書きしますか？"), wxS("調整プリセットを保存"),
+                         wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES) return;
+    }
+    if (path.GetExt().CmpNoCase("nesorapreset") != 0) {
+        wxMessageBox(wxS("拡張子は .nesorapreset を指定してください。"), wxS("プリセットを保存できません"),
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    AbstractPreset preset;
+    for (const auto& entry : entries_)
+        preset.positions.emplace(entry.definition->id, entry.widget->GetValue());
+    if (matchPitch_ && matchPitch_->IsThisEnabled()) preset.matchVoiceF0 = matchPitch_->GetValue();
+    wxTempFile file(path.GetFullPath());
+    if (!file.IsOpened() || !file.Write(wxString::FromUTF8(preset.Serialize()), wxConvUTF8) || !file.Commit()) {
+        wxMessageBox(wxS("ファイルに書き込めません。保存先を確認してください。"),
+                     wxS("プリセットを保存できません"), wxOK | wxICON_ERROR, this);
+        return;
+    }
+    presetDirectory_ = path.GetPath();
+    ReportPreset(this, wxS("調整プリセットを保存しました"), path.GetFullPath());
+}
+
+void AbstractEditor::OpenPreset()
+{
+    wxFileDialog dialog(this, wxS("調整プリセットを開く"), presetDirectory_, {}, presetFilter,
+                        wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+    if (dialog.ShowModal() != wxID_OK) return;
+    AbstractPreset preset;
+    try {
+        wxFile file(dialog.GetPath(), wxFile::read);
+        wxString text;
+        if (!file.IsOpened() || !file.ReadAll(&text, wxConvUTF8))
+            throw std::runtime_error("調整プリセットを読み込めません。");
+        preset = AbstractPreset::Parse(text.utf8_string());
+    } catch (const std::exception& e) {
+        wxMessageBox(wxString::FromUTF8(e.what()), wxS("プリセットを開けません"), wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    // Start from neutral positions, so a newer control cannot leak into an
+    // older preset. Resolve the pitch checkbox before testing its slider.
+    auto settings = InitialSettings();
+    wxArrayString skipped;
+    const bool canMatch = matchPitch_ && matchPitch_->IsThisEnabled();
+    if (preset.matchVoiceF0.has_value()) {
+        if (canMatch) settings.back() = *preset.matchVoiceF0;
+        else if ((settings.back() != 0) != *preset.matchVoiceF0) skipped.Add(wxS("平均音程を声の設定に合わせる"));
+    }
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        const auto& entry = entries_[i];
+        const auto it = preset.positions.find(entry.definition->id);
+        if (it == preset.positions.end()) continue;
+        auto* slider = entry.widget;
+        const bool enabled = slider == sliders_[Pitch] ? canMatch && settings.back() : slider->IsThisEnabled();
+        const int value = it->second;
+        if (enabled && value >= slider->GetMin() && value <= slider->GetMax()) settings[i] = value;
+        else if (value != 0) skipped.Add(slider->GetName());
+        preset.positions.erase(it);
+    }
+    for (const auto& [id, value] : preset.positions)
+        if (value != 0) skipped.Add(wxString::FromUTF8(id));
+    if (!skipped.empty()) {
+        wxString message = wxS("この声やプラグイン構成で使えない項目があります。\n");
+        for (std::size_t i = 0; i < skipped.size() && i < 8; ++i) message += wxS("\n・") + skipped[i];
+        if (skipped.size() > 8) message += wxString::Format(wxS("\nほか %d 件"), int(skipped.size() - 8));
+        message += wxS("\n\nこれらを除いて、現在の調整を置き換えますか？");
+        if (wxMessageBox(message, wxS("調整プリセットの確認"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this)
+            != wxYES) return;
+    }
+
+    const auto previous = ReadSettings();
+    RestoreSettings(settings);
+    Apply();
+    if (!formulaError_.empty()) {
+        const auto message = wxString::FromUTF8(formulaError_);
+        RestoreSettings(previous);
+        Apply();
+        wxMessageBox(message, wxS("プリセットを適用できません"), wxOK | wxICON_WARNING, this);
+        return;
+    }
+    // Record one operation only after evaluation succeeded, preserving redo
+    // when a preset is cancelled or incompatible with the current voice.
+    history_.EndGroup();
+    if (history_.Record(ReadSettings())) deferredHistory_.reset();
+    presetDirectory_ = dialog.GetDirectory();
+    ReportPreset(this, wxS("調整プリセットを読み込みました"), dialog.GetPath());
 }
 
 void AbstractEditor::ChangeSettings(const void* group)
@@ -604,7 +814,7 @@ void AbstractEditor::ApplyVowels(Json& adjusted) const
             auto& mouth = formants.at(formantBanks[i]);
             const auto& nasal = baseline.at(nasalPartners[i]);
             for (std::size_t peak = 0; peak < mouth.size(); ++peak) {
-                for (auto key : {"frequency", "width", "intencity"}) {
+                for (auto key : {"frequency", "width", "intensity"}) {
                     const double value = Number(mouth[peak], key);
                     const double target = Number(nasal[peak], key);
                     if (value == target || value == 0) continue;
@@ -637,7 +847,7 @@ void AbstractEditor::ApplyVowels(Json& adjusted) const
                 peak["width"] = Number(peak, "width") * ratio;
             }
             const double frequency = Number(source[i], "frequency");
-            const double baseHeight = Number(peak, "intencity");
+            const double baseHeight = Number(peak, "intensity");
             const double brightnessWeight = frequency > 1500 ? std::min(std::log2(frequency / 1500) / 2, 1.) : 0;
             double height = baseHeight * (1 + 0.06 * brightness * brightnessWeight);
             // M01: add the two band contributions once, weighted by the original center.
@@ -646,7 +856,7 @@ void AbstractEditor::ApplyVowels(Json& adjusted) const
                 const double sheenDelta = 0.025 * sheen * BandWeight(frequency, 8000, 0.40);
                 height = std::max(0., height + coreDelta + sheenDelta);
             }
-            if (std::isfinite(height) && height != baseHeight) peak["intencity"] = height;
+            if (std::isfinite(height) && height != baseHeight) peak["intensity"] = height;
         }
     }
 }
@@ -672,6 +882,15 @@ void AbstractEditor::UpdateConsonantSliders()
         [&](const char* key) { return CanAdjustNoise(ConsonantTrack(consonants, key, "fricatives")); }));
     EnableSlider(FricativeAttack, std::any_of(std::begin(fricatives), std::end(fricatives),
         [&](const char* key) { return FindAttack(ConsonantTrack(consonants, key, "volumes")).has_value(); }));
+    const bool release = std::any_of(std::begin(stops), std::end(stops), [&](const char* key) {
+        return FindRelease(ConsonantTrack(consonants, key, "volumes")).has_value();
+    });
+    EnableSlider(ReleaseGain, release);
+    EnableSlider(ReleaseLead, release);
+    EnableSlider(ReleaseTail, release);
+    const bool tap = FindTap(ConsonantTrack(consonants, "r", "volumes")).has_value();
+    EnableSlider(TapLength, tap);
+    EnableSlider(TapVolume, tap);
 }
 
 void AbstractEditor::ApplyConsonants(Json& adjusted) const
@@ -681,10 +900,41 @@ void AbstractEditor::ApplyConsonants(Json& adjusted) const
     const double roundness = 0.30 * Position(ShiRoundness);
     const double noise = 4 * Position(VoicedNoise);
     const double attack = Position(FricativeAttack);
-    if (common == 0 && balance == 0 && roundness == 0 && noise == 0 && attack == 0) return;
+    const double releaseGain = Position(ReleaseGain);
+    const double releaseLead = Position(ReleaseLead);
+    const double releaseTail = Position(ReleaseTail);
+    const double tapLength = Position(TapLength);
+    const double tapVolume = Position(TapVolume);
+    if (common == 0 && balance == 0 && roundness == 0 && noise == 0 && attack == 0 &&
+        releaseGain == 0 && releaseLead == 0 && releaseTail == 0 && tapLength == 0 && tapVolume == 0) return;
 
     auto& consonants = adjusted.at("consonants");
     const auto& source = baseline_.at("consonants");
+    if (releaseGain != 0 || releaseLead != 0 || releaseTail != 0) {
+        for (auto key : stops) {
+            const auto release = FindRelease(ConsonantTrack(source, key, "volumes"));
+            if (!release) continue;
+            auto& volumes = consonants.at(key).at("volumes");
+            const double peakTime = release->peak.time;
+            if (releaseGain != 0) {
+                const auto volume = release->peak.value * Gain(4 * releaseGain);
+                if (std::isfinite(volume)) volumes[release->peak.index]["value"] = volume;
+            }
+            if (releaseLead != 0)
+                volumes[release->before.index]["time"] = std::max(release->earliest,
+                    peakTime + (release->before.time - peakTime) * std::exp2(0.7 * releaseLead));
+            if (releaseTail != 0)
+                volumes[release->after.index]["time"] = std::min(release->latest,
+                    peakTime + (release->after.time - peakTime) * std::exp2(0.7 * releaseTail));
+        }
+    }
+    if (tapLength != 0 || tapVolume != 0) {
+        if (const auto tap = FindTap(ConsonantTrack(source, "r", "volumes"))) {
+            auto& hold = consonants.at("r").at("volumes")[tap->hold.index];
+            if (tapLength != 0) hold["time"] = std::min(tap->latest, tap->hold.time * std::exp2(tapLength));
+            if (tapVolume != 0) hold["value"] = Blend(tap->hold.value, 0.15, tapVolume);
+        }
+    }
     if (attack != 0) {
         for (auto key : fricatives) {
             if (const auto timing = FindAttack(ConsonantTrack(source, key, "volumes")))
@@ -733,7 +983,8 @@ void AbstractEditor::Apply()
         adjusted["f0"] = Number(baseline_, "f0") * Semitones(4 * pitch);
     std::vector<std::pair<const AbstractControl*, double>> active;
     for (const auto& entry : entries_) {
-        if (entry.definition->formula && entry.widget->IsThisEnabled() && entry.widget->GetValue() != 0)
+        if (entry.definition->parameterOnly || (!entry.definition->effects.empty() &&
+            entry.widget->IsThisEnabled() && entry.widget->GetValue() != 0))
             active.emplace_back(entry.definition, entry.definition->SliderValue(entry.widget->GetValue()));
     }
     auto error = ApplyControlFormulas(baseline_, adjusted, active);
@@ -745,6 +996,7 @@ void AbstractEditor::Apply()
         draft_ = std::move(adjusted);
         graph_->RefreshValues();
     }
-    reset_->Enable(HasDraft());
+    reset_->Enable(ReadSettings() != InitialSettings());
+    savePreset_->Enable(formulaError_.empty());
     confirm_->Enable(HasDraft() && formulaError_.empty());
 }

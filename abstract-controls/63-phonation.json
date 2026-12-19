@@ -1,0 +1,95 @@
+[
+  {
+    "id": "d05-jitter",
+    "section": "発声の揺れときしみ",
+    "label": "音程のざらつき",
+    "tooltip": "周期ごとに音程を細かく揺らします。設定した基本周波数の約 2.6% まで、揺れ幅を Hz で加えます。",
+    "lowLabel": "元の声",
+    "highLabel": "ざらつく",
+    "range": [0, 1],
+    "neutral": 0,
+    "target": {
+      "type": "phonation",
+      "field": "jitter",
+      "clampToRange": true
+    },
+    "mode": "add",
+    "expression": "x * f0 * 0.015 * pow(3, 0.5)"
+  },
+  {
+    "id": "d06-shimmer",
+    "section": "発声の揺れときしみ",
+    "label": "音の粒のむら",
+    "tooltip": "音程を保ちながら、周期ごとの振幅が不規則に変わる幅を最大 0.24 広げます。",
+    "lowLabel": "元の声",
+    "highLabel": "不揃い",
+    "range": [0, 1],
+    "neutral": 0,
+    "target": {
+      "type": "phonation",
+      "field": "shimmer",
+      "clampToRange": true
+    },
+    "mode": "add",
+    "expression": "0.24 * x"
+  },
+  {
+    "id": "d07-alternating",
+    "section": "発声の揺れときしみ",
+    "label": "規則的な二重の粒",
+    "tooltip": "1 周期おきに振幅を最大 8 dB 下げます。低い音が重なったように聞こえることがあります。",
+    "lowLabel": "元の声",
+    "highLabel": "二重に響く",
+    "range": [0, 1],
+    "neutral": 0,
+    "target": {
+      "type": "phonation",
+      "field": "alternation",
+      "clampToRange": true
+    },
+    "mode": "multiply",
+    "expression": "pow(10, -8 * x / 20)"
+  },
+  {
+    "id": "d09-creak-depth",
+    "section": "発声の揺れときしみ",
+    "label": "きしみの深さ",
+    "tooltip": "「きしみの頻度」と一緒に使います。きしむ周期の音量を 15 ～ 60% 下げます。中央は 35% です。",
+    "lowLabel": "浅い",
+    "highLabel": "深い",
+    "range": [0.15, 0.6],
+    "neutral": 0.35,
+    "parameterOnly": true
+  },
+  {
+    "id": "d09-creak-rate",
+    "section": "発声の揺れときしみ",
+    "label": "きしみの頻度",
+    "tooltip": "発声中にランダムに振幅を下げます。発生率が 0 の声なら右端で約 4 周期に 1 回です。深さは上のつまみで選びます。",
+    "lowLabel": "元の声",
+    "highLabel": "頻繁",
+    "range": [0, 1],
+    "neutral": 0,
+    "input": "d09-creak-depth",
+    "effects": [
+      {
+        "target": {
+          "type": "phonation",
+          "field": "creakProbability",
+          "clampToRange": true
+        },
+        "mode": "add",
+        "expression": "0.25 * x * (1 - base)"
+      },
+      {
+        "target": {
+          "type": "phonation",
+          "field": "creakIntensity",
+          "clampToRange": true
+        },
+        "mode": "add",
+        "expression": "1 - y - base"
+      }
+    ]
+  }
+]
